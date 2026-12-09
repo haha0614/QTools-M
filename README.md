@@ -1,12 +1,15 @@
 # 青兔工具箱 · 管理后台（QTools-M）
 
-> 一句话定位：基于若依 RuoYi-Vue3 的 QTools 后台管理端，产物由后端**单端口托管在 `/admin-ui/`**，内置**媒体库管理页**。
+> 一句话定位：基于若依 RuoYi-Vue3 的 QTools 后台管理端，产物由后端**单端口托管在 `/admin-ui/`**。
+
+> **2026-12-09 媒体库整体下线**：后端 `qtools-media` 模块已删除，本仓库的 `src/views/media/**`（53 个文件）、`src/api/media.js` 与首页「媒体站数据」看板一并移除，菜单清理脚本见后端仓库 `doc/migrations/2026-12-09-remove-media-menus.sql`。
+> 因此下文涉及「媒体库管理页 / `/api/media/admin/**` / `media:*` 权限 / 媒体菜单导入」的章节**均已过时**，仅作历史记录保留。
 
 ## 简介
 
 本仓库是「青兔工具箱（QTools）」的**后台管理端前端工程**，上游为 [RuoYi-Vue3](https://gitee.com/y_project/RuoYi-Vue) 3.9.2（Vue 3 + Vite 6 + Element Plus），标题「青兔工具箱 · 管理后台」（品牌名 + 职能后缀），`package.json` 的 `name` 为 `qtools-m`。
 
-相对上游，本仓库除了品牌与本地开发安全调整外，**新增了一个完整的媒体库管理页**（`src/views/media/index.vue` + `src/api/media.js`），用于管理后端 `qtools-media` 模块索引的视频 / 相册 / 图片：统计、分类筛选、隐藏、软删与回收站、彻底删除、人物归属、重建索引与缩略图等。
+相对上游，本仓库主要是品牌与本地开发安全调整。历史上一度包含一个完整的媒体库管理页（`src/views/media` + `src/api/media.js`，管理后端 `qtools-media` 索引的视频 / 相册 / 图片），该模块已于 2026-12-09 随后端模块一起删除。
 
 它服务于 QTools 后端，模块构成如下：
 

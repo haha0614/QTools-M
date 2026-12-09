@@ -74,12 +74,17 @@ function collectGlobals(dir) {
 }
 collectGlobals(join(SRC, 'assets', 'styles'))
 
-/* 先只覆盖正在拆分的媒体库模块（views/media）。整仓普遍存在"由父组件 :deep 提供样式"
-   的写法，全量开启误报太多；媒体库这块是本次改动的热点，先在这里当闸门。
-   注意：选择器集合按整个模块汇总 —— 父页面用 :deep(.xxx) 给子组件里的 class 上样式，
-   是这套代码的常规写法，按单文件判断会误报。 */
-const SCOPES = [join(SRC, 'views', 'media')]
+/* 媒体库模块（views/media）已于 2026-12-09 整体下线，当前没有需要做闸门的范围。
+   整仓普遍存在"由父组件 :deep 提供样式"的写法，全量开启误报太多，所以先留空；
+   以后要重新启用，把目录加回 SCOPES 即可（选择器集合按整个 SCOPES 汇总，
+   父页面用 :deep(.xxx) 给子组件上样式是常规写法，按单文件判断会误报）。 */
+const SCOPES = []
 const FILES = SCOPES.flatMap(d => walk(d))
+
+if (!FILES.length) {
+  console.log('[check-styles] 跳过：未配置检查范围')
+  process.exit(0)
+}
 
 const ALL_SELECTORS = new Set(GLOBAL)
 for (const file of FILES) {

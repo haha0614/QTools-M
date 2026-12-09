@@ -1,9 +1,8 @@
 /**
  * 从后端错误体里取一句话。
  *
- * 本文件之前散落在 4 个页面里各写一份（views/media/index.vue、person、studio、
- * views/app/user），拆分组件时很容易漏 import —— 直接调用就是运行时 ReferenceError。
- * 新组件一律用这一份。
+ * 本文件之前散落在多个页面里各写一份（媒体库那套页面、views/app/user），拆分组件时
+ * 很容易漏 import —— 直接调用就是运行时 ReferenceError。新组件一律用这一份。
  */
 export function errorText(err) {
   const data = err && err.response && err.response.data

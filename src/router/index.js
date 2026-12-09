@@ -47,14 +47,6 @@ export const constantRoutes = [
     component: () => import('@/views/register'),
     hidden: true
   },
-  // P6.04：旧「扫描入库」独立页已下线（菜单 2104 已物理删除）。保留旧链接可用：
-  // /media-scan 直接重定向到媒体库，历史书签不会落进 404。
-  // 放在 404 通配前面，否则会被通配先接住。
-  {
-    path: '/media-scan',
-    redirect: '/media',
-    hidden: true
-  },
   {
     path: "/:pathMatch(.*)*",
     component: () => import('@/views/error/404'),
@@ -101,12 +93,6 @@ export const constantRoutes = [
 ]
 
 // 动态路由，基于用户权限动态去加载
-// P5.4：工作室管理（/media-studios）不再用动态路由注入 —— 它的菜单已经落库
-// （doc/media_studio_menu.sql → sys_menu component='media/studio/index'），由 /getRouters 下发：
-//   顶层 C + is_frame=1 时若依下发「外层 path='/' + 子路由 path='media-studios'」，URL 就是 /media-studios，
-//   同时侧栏出现一条「工作室管理」。若这里再保留一条 path='/media-studios' 的动态路由，同一个 URL 会
-//   注册两条路由（本文件这条先注册、优先生效，且它带 activeMenu=/media-person），菜单与高亮会和菜单表打架，
-//   所以按「只留 sys_menu 下发」处理。人物管理页工具栏的「工作室管理」按钮照旧 push('/media-studios')。
 export const dynamicRoutes = [
   {
     path: '/system/user-auth',
