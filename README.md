@@ -150,7 +150,7 @@ QTools-M
 - 后端依赖（默认值，见后端 `application*.yml`）：
   - **MySQL 8**，端口 **3307**（便携版），库名 `qtools`
   - **Redis**，端口 **6379**
-- 数据库表由后端的 SQL 脚本初始化；媒体库菜单需要额外导入 `doc/media-menu.sql`（见「与后端的集成」）
+- 数据库表由后端的 SQL 脚本初始化（`QTools/sql` + `QTools/doc`）；菜单行由对应迁移脚本注入（工具菜单见 `QTools/doc/qtool-menu.sql`）。媒体库页面 2026-12-09 已删除（媒体站在 QMedia 8094）
 
 ### 安装与启动
 
@@ -300,24 +300,28 @@ qtools:
 
 ### 菜单与按钮权限注入
 
-媒体库页面**不会**自己出现在侧边栏：菜单和按钮权限都在后端 `sys_menu` 里。导入脚本位于后端仓库 `doc/media-menu.sql`：
+管理端页面**不会**自己出现在侧边栏：菜单和按钮权限都在后端 `sys_menu` 里。
+
+导入脚本在后端仓库（`QTools/doc/`，docker 首启时也会按 `docker/init/` 自动执行）：
 
 ```bash
 # 必须显式指定 utf8mb4：本机 mysql 客户端默认字符集是 gbk，
 # 不带这个参数会把菜单名/备注按 GBK 写入，界面显示乱码
-mysql -uroot -p --default-character-set=utf8mb4 qtools -e "source E:/111/project/QTools/QTools/doc/media-menu.sql"
+mysql -uroot -p --default-character-set=utf8mb4 qtools -e "source E:/111/project/QTools/QTools/doc/qtool-menu.sql"
 ```
 
 脚本要点：
 
 | 项 | 值 |
 | --- | --- |
-| 父级菜单 | `menu_id = 3`「系统工具」（`path='tool'`），前端路由为 **`/tool/media`**，组件 `media/index` |
-| 固定 `menu_id` | `2001`（菜单）+ `2002`~`2006`（按钮权限），不依赖自增，重复执行 id 不变 |
+| 父级菜单 | `menu_id = 3`「系统工具」（`path='tool'`） |
+| 固定 `menu_id` | `2007`~`2012`（菜单 + 按钮权限），不依赖自增，重复执行 id 不变 |
 | 幂等性 | 全部 `INSERT ... SELECT ... WHERE NOT EXISTS`（授权部分同样去重），可安全重跑，只补缺失行 |
-| 权限标识 | `media:admin:list` / `edit` / `remove` / `scan`（`query` 为预留，当前接口仍按 `list` 校验） |
 
 导入后需重新登录（或让管理员重新拉取菜单缓存）才能看到新菜单。
+
+> 2026-12-09：媒体库 53 个页面与对应 `sys_menu` 行（2001~2006 / 2013 / 2014 / 2016 / 2105）已删除，
+> 媒体站在独立仓 QMedia（`http://<host>:8094/`）。
 
 ## 上游改动说明
 
