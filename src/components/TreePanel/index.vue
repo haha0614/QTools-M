@@ -543,6 +543,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  // 拖拽中卸载：复用 stopResize 移除残留监听并恢复文本选中（非拖拽态是空操作）
+  stopResize()
   cleanup()
 })
 </script>

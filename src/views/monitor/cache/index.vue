@@ -75,15 +75,33 @@ const commandstats = ref(null)
 const usedmemory = ref(null)
 const { proxy } = getCurrentInstance()
 
+/* P1-08：实例提到组件作用域，切主题重画与卸载时都能成对 dispose */
+let commandstatsInstance = null
+let usedmemoryInstance = null
+
+/** 窗口尺寸变化时重绘两张图 */
+function handleResize() {
+  commandstatsInstance?.resize()
+  usedmemoryInstance?.resize()
+}
+
+/** 回收实例，避免对同一 DOM 重复 init 报 already initialized */
+function disposeCharts() {
+  commandstatsInstance?.dispose()
+  usedmemoryInstance?.dispose()
+  commandstatsInstance = null
+  usedmemoryInstance = null
+}
+
 function getList() {
   proxy.$modal.loading("正在加载缓存监控数据，请稍候！")
   getCache().then(response => {
-    proxy.$modal.closeLoading()
     cache.value = response.data
 
     const theme = chartTheme()
-    const commandstatsIntance = echarts.init(commandstats.value, "macarons")
-    commandstatsIntance.setOption({
+    disposeCharts()
+    commandstatsInstance = echarts.init(commandstats.value, "macarons")
+    commandstatsInstance.setOption({
       /* P6.117：macarons 默认色板与全站主色不一致；饼图是"同一维度多分类"，
          所以用主色梯度而不是语义色（否则大红大绿会被误读） */
       color: theme.ramp,
@@ -107,7 +125,7 @@ function getList() {
         }
       ]
     })
-    const usedmemoryInstance = echarts.init(usedmemory.value, "macarons")
+    usedmemoryInstance = echarts.init(usedmemory.value, "macarons")
     usedmemoryInstance.setOption({
       color: theme.palette,
       tooltip: {
@@ -140,16 +158,21 @@ function getList() {
         }
       ]
     })
-    window.addEventListener("resize", () => {
-      commandstatsIntance.resize()
-      usedmemoryInstance.resize()
-    })
-  })
+  }).catch(() => {}).finally(() => proxy.$modal.closeLoading())
 }
 
 /* P6.179：图是一次性渲染的，切换主题后必须重画，否则暗色下仍是浅色图 */
 const settingsStore = useSettingsStore()
 watch(() => settingsStore.isDark, () => getList())
+
+onMounted(() => {
+  window.addEventListener("resize", handleResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", handleResize)
+  disposeCharts()
+})
 
 getList()
 </script>

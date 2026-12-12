@@ -56,6 +56,14 @@ const particleCanvas = ref(null)
 let timer = null
 let animationId = null
 let particles = []
+let particleCanvasEl = null
+
+/** 窗口尺寸变化时同步 canvas 尺寸（具名后才能在卸载时移除监听） */
+const resizeParticles = () => {
+  if (!particleCanvasEl) return
+  particleCanvasEl.width = window.innerWidth
+  particleCanvasEl.height = window.innerHeight
+}
 
 const onAvatarError = (e) => {
   e.target.src = defAva
@@ -112,12 +120,9 @@ const initParticles = () => {
   const canvas = particleCanvas.value
   if (!canvas) return
   const ctx = canvas.getContext('2d')
-  const resize = () => {
-    canvas.width = window.innerWidth
-    canvas.height = window.innerHeight
-  }
-  resize()
-  window.addEventListener('resize', resize)
+  particleCanvasEl = canvas
+  resizeParticles()
+  window.addEventListener('resize', resizeParticles)
 
   particles = Array.from({ length: 80 }, () => ({
     x: Math.random() * canvas.width,
@@ -168,6 +173,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(timer)
   cancelAnimationFrame(animationId)
+  window.removeEventListener('resize', resizeParticles)
+  particleCanvasEl = null
 })
 </script>
 

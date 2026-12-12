@@ -43,7 +43,6 @@ router.beforeEach(async (to, from) => {
       try {
         // 拉取user_info信息
         await useUserStore().getInfo()
-        isRelogin.show = false
         // 根据roles权限生成可访问的路由
         const accessRoutes = await usePermissionStore().generateRoutes()
         accessRoutes.forEach(route => {
@@ -57,6 +56,9 @@ router.beforeEach(async (to, from) => {
         await useUserStore().logOut()
         ElMessage.error(err)
         return { path: '/' }
+      } finally {
+        // 成功失败都要复位，否则 401 续登提示会被永久抑制
+        isRelogin.show = false
       }
     }
     return true

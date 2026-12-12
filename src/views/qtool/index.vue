@@ -26,7 +26,7 @@
         />
       </el-form-item>
       <el-form-item label="分类" prop="category">
-        <el-select v-model="form.category" placeholder="选择分类" clearable style="width: 180px">
+        <el-select v-model="queryParams.category" placeholder="选择分类" clearable style="width: 180px">
           <el-option v-for="c in CATEGORY_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
         </el-select>
       </el-form-item>
@@ -353,6 +353,7 @@ function reset() {
     createTime: null,
     updateTime: null
   }
+  queryParams.value.category = undefined
   proxy.resetForm("infoRef")
 }
 
@@ -364,6 +365,7 @@ function handleQuery() {
 
 /** 重置按钮操作 */
 function resetQuery() {
+  queryParams.value.category = undefined
   proxy.resetForm("queryRef")
   handleQuery()
 }

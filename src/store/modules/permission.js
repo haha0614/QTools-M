@@ -33,8 +33,8 @@ const usePermissionStore = defineStore(
         this.sidebarRouters = routes
       },
       generateRoutes(roles) {
-        return new Promise(resolve => {
-          // 向后端请求路由数据
+        return new Promise((resolve, reject) => {
+          // 向后端请求路由数据；失败时必须把 reject 透传出去，否则调用方的 await 永不返回
           getRouters().then(res => {
             const sdata = JSON.parse(JSON.stringify(res.data))
             const rdata = JSON.parse(JSON.stringify(res.data))
@@ -50,7 +50,7 @@ const usePermissionStore = defineStore(
             this.setDefaultRoutes(sidebarRoutes)
             this.setTopbarRoutes(defaultRoutes)
             resolve(rewriteRoutes)
-          })
+          }).catch(reject)
         })
       }
     }
