@@ -17,12 +17,12 @@
           <span class="cover-logo"><BrandMark class="cover-mark" :size="34" /></span>
           <span class="cover-brand-text">
             <span class="cover-name">{{ brandShort }}</span>
-            <span class="cover-brand-sub">媒体库管理后台</span>
+            <span class="cover-brand-sub">QTools 管理后台</span>
           </span>
         </div>
         <div class="cover-body">
-          <p class="cover-line">一个目录进来，<br><b>一本可以翻的册</b>出去。</p>
-          <span class="cover-chip">扫描 → 个体 → 规则归属</span>
+          <p class="cover-line">工具与内容，<br><b>都在一个后台管好</b>。</p>
+          <span class="cover-chip">工具 · 内容 · 用户</span>
         </div>
       </aside>
 

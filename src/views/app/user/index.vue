@@ -556,11 +556,11 @@ function onResize() {
 
 const emptyText = computed(() => (pageError.value ? pageError.value : '没有符合条件的账号'))
 
-/* 三个统计口径的说明挂在 ? 上：只在需要时展开，不占正文（原抽屉底部那段开发者口径说明已删除） */
+/* 三个统计的说明挂在 ? 上：媒体站已独立为 QMedia，旧的收藏/播放列表/视频统计已下线，接口值为 null 时显示 — */
 const countHints = {
-  favorite: '收藏数：该账号在用户端收藏的媒体条数（media_owner.user_id 关联 media_favorite 统计）',
-  playlist: '播放列表数：该账号在用户端创建的自建播放列表条数（media_owner.user_id 关联 media_playlist 统计）',
-  video: '视频数：媒体库视频无归属账号，恒为空'
+  favorite: '收藏数：媒体站已独立为 QMedia，该统计已下线',
+  playlist: '播放列表数：媒体站已独立为 QMedia，该统计已下线',
+  video: '视频数：媒体站已独立为 QMedia，该统计已下线'
 }
 
 /** 徽标：封禁优先于审核态（后端 badgeText 已算好，这里兜底） */
@@ -1328,4 +1328,3 @@ onBeforeUnmount(() => {
   }
 }
 </style>
-
