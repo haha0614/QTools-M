@@ -294,14 +294,14 @@
           <el-form-item label="头像 URL">
             <el-input v-model="editForm.avatar" placeholder="https://… （留空 = 清空头像）" data-testid="edit-avatar" />
           </el-form-item>
-          <el-form-item label="备注">
+          <el-form-item label="管理员备注">
             <el-input
-              v-model="editForm.reviewNote"
+              v-model="editForm.adminNote"
               type="textarea"
               :rows="2"
-              maxlength="200"
+              maxlength="255"
               show-word-limit
-              placeholder="管理员备注（仅后台可见，留空 = 清空）"
+              placeholder="仅后台可见，不参与登录拦截（留空 = 清空）"
               data-testid="edit-note"
             />
           </el-form-item>
@@ -413,6 +413,7 @@
             <el-descriptions-item label="封禁原因">{{ detail.bannedReason || '—' }}</el-descriptions-item>
             <el-descriptions-item label="封禁时间">{{ detail.bannedAt || '—' }}</el-descriptions-item>
             <el-descriptions-item label="审核备注">{{ detail.reviewNote || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="管理员备注">{{ detail.adminNote || '—' }}</el-descriptions-item>
             <el-descriptions-item label="审核时间">{{ detail.reviewedAt || '—' }}</el-descriptions-item>
             <el-descriptions-item label="审核人 ID">{{ detail.reviewedBy || '—' }}</el-descriptions-item>
           </el-descriptions>
@@ -463,7 +464,8 @@
  *   GET    /api/app/admin/users?status=&keyword=&page=&size=  → { code, rows, total }
  *   GET    /api/app/admin/users/stats                        → { total, pending, approved, rejected, banned, newToday, activeRecently }
  *   GET    /api/app/admin/users/{id}                         → 单行详情（+ identities / counts）
- *   PUT    /api/app/admin/users/{id} { nickname?, avatar?, reviewNote? } → 改资料（只改传入字段）
+ *   PUT    /api/app/admin/users/{id} { nickname?, avatar?, adminNote? } → 改资料（只改传入字段）
+ *          adminNote = 管理员内部备注（admin_note 列），与拒绝原因 reviewNote 分开；reviewNote 只由审核/拒绝写入
  *   POST   /api/app/admin/users/{id}/reset-password { password? }        → 重置密码（空=生成随机）
  *   POST   /api/app/admin/users/{id}/ban { reason? }         → 封禁
  *   POST   /api/app/admin/users/{id}/unban                   → 解封
@@ -522,7 +524,7 @@ const rejectSaving = ref(false)
 
 const editVisible = ref(false)
 const editRow = ref(null)
-const editForm = reactive({ nickname: '', avatar: '', reviewNote: '' })
+const editForm = reactive({ nickname: '', avatar: '', adminNote: '' })
 const editError = ref('')
 const editSaving = ref(false)
 
@@ -784,7 +786,7 @@ function openEdit(row) {
   editRow.value = row
   editForm.nickname = row.nickname || ''
   editForm.avatar = row.avatar || ''
-  editForm.reviewNote = row.reviewNote || ''
+  editForm.adminNote = row.adminNote || ''
   editError.value = ''
   editVisible.value = true
   // 列表接口不带 avatar（MEDIUMTEXT 太大），进详情拿一次
@@ -793,7 +795,7 @@ function openEdit(row) {
       const data = unwrap(res)
       if (data && typeof data === 'object' && editVisible.value) {
         editForm.avatar = data.avatar || ''
-        editForm.reviewNote = data.reviewNote || ''
+        editForm.adminNote = data.adminNote || ''
       }
     })
     .catch(() => {})
@@ -811,7 +813,7 @@ async function submitEdit() {
     await updateAppUser(editRow.value.id, {
       nickname,
       avatar: editForm.avatar || '',
-      reviewNote: editForm.reviewNote || ''
+      adminNote: editForm.adminNote || ''
     })
     editVisible.value = false
     ElMessage.success('资料已保存：' + editRow.value.username)

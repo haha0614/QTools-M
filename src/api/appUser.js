@@ -28,7 +28,8 @@ export function getAppUser(id) {
   })
 }
 
-// 改资料：只改传入字段（nickname / avatar / reviewNote）
+// 改资料：只改传入字段（nickname / avatar / adminNote）
+// adminNote 是管理员内部备注（admin_note），与审核拒绝原因 reviewNote 分开，不影响登录拦截
 export function updateAppUser(id, data) {
   return request({
     url: BASE + '/' + id,
