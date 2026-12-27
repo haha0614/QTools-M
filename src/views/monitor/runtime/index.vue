@@ -46,9 +46,9 @@
         <span class="kpi-sub">{{ servicesCheckedAt ? '最近探测 ' + formatDateTime(servicesCheckedAt) : '尚无探测数据' }}</span>
       </div>
       <div class="kpi-item">
-        <span class="kpi-label">详情队列</span>
-        <div class="kpi-value">{{ detailQ.pending ?? 0 }}<em> 条等待</em></div>
-        <span class="kpi-sub">{{ detailQ.working ? '抓取中' : '空闲' }} · 本次完成 {{ detailQ.done ?? 0 }} / 失败 {{ detailQ.failed ?? 0 }}</span>
+        <span class="kpi-label">详情抓取</span>
+        <div class="kpi-value">{{ detailQ.pending ?? 0 }}<em> 条队列</em></div>
+        <span class="kpi-sub">待抓积压 {{ formatCount(db.pendingDetail) }} · {{ drain.running ? '排空中' : (drain.backoff ? '退避中' : '排空待命') }}</span>
       </div>
       <div class="kpi-item">
         <span class="kpi-label">下载队列</span>
@@ -160,12 +160,15 @@
       <el-tabs v-model="activeQueue" class="queue-tabs">
         <el-tab-pane name="detail">
           <template #label><span class="queue-tab-label">详情队列</span><span v-if="(detailQ.pending || 0) > 0" class="queue-tab-count">{{ detailQ.pending }}</span></template>
-          <div class="stat-grid">
-            <div class="stat-item"><span class="stat-label">排队等待 / 上限</span><span class="stat-value">{{ detailQ.pending ?? 0 }}<em v-if="detailQ.maxQueue"> / {{ detailQ.maxQueue }}</em></span></div>
+          <div class="stat-grid stat-grid--6">
+            <div class="stat-item"><span class="stat-label">页面队列等待 / 上限</span><span class="stat-value">{{ detailQ.pending ?? 0 }}<em v-if="detailQ.maxQueue"> / {{ detailQ.maxQueue }}</em></span></div>
+            <div class="stat-item"><span class="stat-label">数据库待抓积压</span><span class="stat-value" :class="db.pendingDetail ? 'stat-warn' : ''">{{ formatCount(db.pendingDetail) }}</span></div>
+            <div class="stat-item"><span class="stat-label">后台排空累计</span><span class="stat-value">{{ formatCount(drain.okTotal) }}<em> 条 / {{ drain.batches ?? 0 }} 批</em></span></div>
             <div class="stat-item"><span class="stat-label">最久等待</span><span class="stat-value">{{ formatElapsed(detailQ.oldestWaitMs) }}</span></div>
-            <div class="stat-item"><span class="stat-label">本次完成 / 失败</span><span class="stat-value">{{ detailQ.done ?? 0 }}<em> / {{ detailQ.failed ?? 0 }}</em></span></div>
+            <div class="stat-item"><span class="stat-label">本次队列完成 / 失败</span><span class="stat-value">{{ detailQ.done ?? 0 }}<em> / {{ detailQ.failed ?? 0 }}</em></span></div>
             <div class="stat-item"><span class="stat-label">优先级分布</span><span class="stat-value stat-value--sm">{{ detailPriorityText }}</span></div>
           </div>
+          <div class="scope-tip">「队列」只统计页面点开 / 刷到触发的预取请求（上限 {{ detailQ.maxQueue ?? 200 }} 条），等待表与「当前任务」也只反映这些；数据库里 {{ formatCount(db.pendingDetail) }} 条待抓不在这里，由右侧「后台排空」按游标逐批处理（每批 {{ drain.batch ?? 24 }} 条，结果见下方「最近完成记录」的排空批次行）。</div>
           <div class="queue-cols">
             <div class="current-box">
               <div class="current-head">
@@ -200,12 +203,16 @@
               </div>
               <div v-if="!sidecarStatus" class="drain-now">sidecar 离线，暂无排空状态。</div>
               <div v-else-if="!drain.enabled" class="drain-now">后台排空已禁用（DRAIN_ENABLED=0）</div>
-              <div v-else-if="drain.running && drain.current" class="drain-now">正在处理：{{ drain.current.wrapped ? '新一轮 · ' : '' }}ID {{ drain.current.firstId }} ~ {{ drain.current.lastId }}（{{ drain.current.count }} 条，已耗时 {{ formatElapsed(drain.current.elapsedMs) }}）</div>
+              <template v-else-if="drain.running && drain.current">
+                <div class="drain-now">正在处理：{{ drain.current.wrapped ? '新一轮 · ' : '' }}ID {{ drain.current.firstId }} ~ {{ drain.current.lastId }}（{{ drain.current.count }} 条，已耗时 {{ formatElapsed(drain.current.elapsedMs) }}）</div>
+                <el-progress :percentage="100" :indeterminate="true" :duration="2" :show-text="false" :stroke-width="6" />
+              </template>
               <div v-else-if="drain.backoff" class="drain-now">退避中：{{ drain.backoffUntil ? formatDateTime(drain.backoffUntil) : '稍后' }} 后继续</div>
+              <div v-else-if="sidecarStatus.refreshing" class="drain-now">刷新让路中：定时刷新进行中，源站阶段结束后自动开始排空。</div>
               <div v-else-if="detailQ.working || (Number(detailQ.pending) || 0) > 0 || (Number(sidecarStatus.resignPending) || 0) > 0" class="drain-now">让路中：详情队列或重签请求优先，队列清空后自动继续。</div>
               <div v-else class="drain-now">待命中 —— 每 10 秒检查一次是否有待补的帖子。</div>
               <div v-if="drain.last" class="drain-last">
-                最近一批：{{ formatDateTime(drain.last.at) }} · 成功 {{ drain.last.ok ?? 0 }}/{{ drain.last.total ?? 0 }} · 耗时 {{ drain.last.secs ?? '—' }} 秒
+                最近一批：{{ formatDateTime(drain.last.at) }} · <template v-if="drain.last.firstId">ID {{ drain.last.firstId }} ~ {{ drain.last.lastId }}（{{ drain.last.count }} 条） · </template>成功 {{ drain.last.ok ?? 0 }}/{{ drain.last.total ?? 0 }} · 耗时 {{ drain.last.secs ?? '—' }} 秒
                 <template v-if="drain.last.cursor"> · 游标到 {{ drain.last.cursor }}</template>
                 <template v-if="drain.last.error"> · <span class="result-error">{{ drain.last.error }}</span></template>
               </div>
@@ -233,12 +240,19 @@
             <el-table-column label="入队时间" width="150"><template #default="{ row }">{{ formatDateTime(row.enqueuedAt) }}</template></el-table-column>
             <el-table-column label="已等待" width="90"><template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template></el-table-column>
           </el-table>
-          <div class="queue-sub-head"><span>最近完成记录</span><span class="queue-sub-hint">最多 12 条</span></div>
+          <div class="queue-sub-head"><span>最近完成记录（队列任务 + 排空批次）</span><span class="queue-sub-hint">最多 12 条</span></div>
           <el-table :data="detailRecent" size="small" max-height="260" empty-text="本次 sidecar 启动后暂无详情抓取记录">
             <el-table-column label="时间" width="150"><template #default="{ row }">{{ formatDateTime(row.at) }}</template></el-table-column>
-            <el-table-column label="帖子" min-width="300">
+            <el-table-column label="帖子 / 批次" min-width="300">
               <template #default="{ row }">
-                <div class="post-cell">
+                <div v-if="row.kind === 'drain'" class="post-cell post-cell--batch">
+                  <span class="batch-badge">排空</span>
+                  <div class="post-main">
+                    <span class="post-title mono">ID {{ row.firstId }} ~ {{ row.lastId }}（{{ row.count }} 条）</span>
+                    <span class="post-sub">后台排空批次 · 游标到 {{ row.cursor }}{{ row.wrapped ? ' · 新一轮' : '' }}</span>
+                  </div>
+                </div>
+                <div v-else class="post-cell">
                   <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
                   <div v-else class="post-cover post-cover--empty">无图</div>
                   <div class="post-main">
@@ -248,10 +262,10 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="优先级" width="76"><template #default="{ row }">{{ priorityTag(row.priority).text }}</template></el-table-column>
+            <el-table-column label="类型 / 优先级" width="96"><template #default="{ row }"><el-tag v-if="row.kind === 'drain'" type="info" size="small" effect="light">排空</el-tag><span v-else>{{ priorityTag(row.priority).text }}</span></template></el-table-column>
             <el-table-column label="结果" width="76"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? '成功' : '失败' }}</el-tag></template></el-table-column>
             <el-table-column label="耗时" width="84"><template #default="{ row }">{{ formatDurationSec(row.ms) }}</template></el-table-column>
-            <el-table-column label="输出摘要" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template></el-table-column>
+            <el-table-column label="输出摘要" min-width="170" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -814,13 +828,34 @@ function resignTarget(row) {
 /* 详情队列 */
 const detailQ = computed(() => queues.value.detail || {})
 const detailItems = computed(() => (Array.isArray(detailQ.value.items) ? detailQ.value.items : []))
-const detailRecent = computed(() => (Array.isArray(detailQ.value.recent) ? detailQ.value.recent : []))
 const detailCounts = computed(() => detailQ.value.counts || {})
 const detailPriorityText = computed(() => {
   const c = detailCounts.value
   return '点开 ' + (c.open || 0) + ' · 预取 ' + (c.view || 0) + ' · 后台 ' + (c.bg || 0)
 })
 const drain = computed(() => detailQ.value.drain || {})
+const detailRecent = computed(() => {
+  const jobs = Array.isArray(detailQ.value.recent) ? detailQ.value.recent : []
+  const batches = Array.isArray(drain.value.recent) ? drain.value.recent : []
+  const rows = jobs.map((r) => ({ ...r, kind: 'queue' }))
+  for (const b of batches) {
+    rows.push({
+      kind: 'drain',
+      at: b.at,
+      ok: !b.error && Number(b.ok) > 0,
+      ms: (Number(b.secs) || 0) * 1000,
+      priority: 'drain',
+      firstId: b.firstId,
+      lastId: b.lastId,
+      count: b.count,
+      cursor: b.cursor,
+      wrapped: !!b.wrapped,
+      message: '成功 ' + (b.ok ?? 0) + '/' + (b.total ?? b.count ?? 0) + ' 条' + (b.wrapped ? ' · 新一轮' : '') + (b.error ? ' · ' + b.error : ''),
+    })
+  }
+  rows.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
+  return rows.slice(0, 12)
+})
 const detailStateTag = computed(() => {
   if (!sidecarStatus.value) return { type: 'info', text: 'sidecar 离线' }
   if (detailQ.value.working) return { type: 'primary', text: '抓取中' }
@@ -829,9 +864,11 @@ const detailStateTag = computed(() => {
 })
 const detailIdleHint = computed(() => {
   if (!sidecarStatus.value) return '等待 sidecar 恢复'
-  if (sidecarStatus.value.refreshing) return '定时刷新进行中，结束后自动继续'
   if ((Number(detailQ.value.pending) || 0) > 0) return '即将开始下一个任务'
-  return '队列为空'
+  const d = drain.value
+  if (d.running && d.current) return '队列为空；后台排空正在处理 #' + d.current.firstId + '–#' + d.current.lastId + '（' + d.current.count + ' 条）'
+  if (sidecarStatus.value.refreshing) return '队列为空；定时刷新进行中，结束后自动继续排空'
+  return '队列为空（后台排空状态见右侧）'
 })
 const drainStateTag = computed(() => {
   const d = drain.value
@@ -839,6 +876,7 @@ const drainStateTag = computed(() => {
   if (!d.enabled) return { type: 'info', text: '已禁用' }
   if (d.running) return { type: 'primary', text: '排空中' }
   if (d.backoff) return { type: 'danger', text: '退避中' }
+  if (sidecarStatus.value.refreshing) return { type: 'warning', text: '刷新让路' }
   return { type: 'success', text: '待命' }
 })
 
@@ -1222,6 +1260,7 @@ onBeforeUnmount(() => {
 .queue-tabs :deep(.el-tabs__item) { height: 38px; line-height: 38px; font-size: 13px; }
 .queue-tab-label { vertical-align: middle; }
 .queue-tab-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; background: var(--el-fill-color); color: var(--el-text-color-regular); vertical-align: middle; }
+.scope-tip { margin: -4px 0 12px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 
 /* ---------- 统计格 ---------- */
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -1267,6 +1306,8 @@ onBeforeUnmount(() => {
 .post-cover--empty, .post-cover__empty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 10px; color: var(--el-text-color-placeholder); background: var(--el-fill-color-dark); }
 .post-cell--current { flex: 1; min-width: 0; }
 .post-cell--current .post-cover { width: 44px; height: 58px; flex-basis: 44px; }
+.post-cell--batch { gap: 8px; }
+.batch-badge { flex: 0 0 36px; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 48px; border-radius: 6px; background: var(--el-fill-color-dark); color: var(--el-text-color-secondary); font-size: 11px; }
 .post-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .post-title { font-size: 12.5px; line-height: 1.45; color: var(--el-text-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .post-sub { font-size: 11.5px; color: var(--el-text-color-secondary); }
