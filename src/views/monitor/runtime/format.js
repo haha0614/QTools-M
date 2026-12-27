@@ -143,6 +143,24 @@ export function taskResultTone(value) {
   return 'error'
 }
 
+/** 等待/已运行毫秒 → 可读文本：<1 秒显示「刚刚」，否则复用 formatUptime */
+export function formatElapsed(ms) {
+  if (ms === null || ms === undefined || ms === '') return '—'
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return '—'
+  if (n < 1000) return '刚刚'
+  return formatUptime(Math.floor(n / 1000))
+}
+
+/** 毫秒耗时 → `x ms` / `x 秒` / `x 分 y 秒`（任务、抓取、下载耗时） */
+export function formatDurationSec(ms) {
+  if (ms === null || ms === undefined || ms === '') return '—'
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return '—'
+  if (n < 1000) return `${Math.round(n)} ms`
+  return formatUptime(Math.round(n / 1000))
+}
+
 /** 从 request 拦截器的 reject 值里取可读错误文案 */
 export function describeError(err, fallback) {
   if (!err) return fallback
