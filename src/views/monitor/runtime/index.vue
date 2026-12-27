@@ -3,7 +3,7 @@
     <div class="page-head">
       <div class="page-head__main">
         <h2 class="page-title">运行状态</h2>
-        <p class="page-desc">监控 8765 sidecar、QToolsWatchdog 计划任务、重签 / 详情 / 下载队列与后台定时任务，查看服务器与本机各服务运行状态；可启停 / 重启 sidecar、立即巡检、启用 / 禁用与重新注册看门狗任务。</p>
+        <p class="page-desc">实时查看 8765 侧车与 QToolsWatchdog 的运行情况、重签 / 详情 / 下载队列、后台定时任务、服务器与数据以及本机各服务状态；可启停 / 重启 sidecar、立即巡检、启用 / 禁用与重新注册看门狗任务。</p>
       </div>
       <div class="toolbar">
         <div class="toolbar__auto">
@@ -28,8 +28,42 @@
     </el-alert>
     <el-alert v-if="logsError" class="page-alert" type="warning" :title="logsError" :closable="false" show-icon />
 
+    <!-- 顶部总览 KPI -->
+    <div class="kpi-card">
+      <div class="kpi-item">
+        <span class="kpi-label">8765 侧车</span>
+        <div class="kpi-value kpi-value--tag"><el-tag :type="sidecarTag.type" effect="light" size="small" round>{{ sidecarTag.text }}</el-tag></div>
+        <span class="kpi-sub">{{ pidText !== '—' ? 'PID ' + pidText : '未运行' }} · 延迟 {{ latencyText }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">QToolsWatchdog</span>
+        <div class="kpi-value kpi-value--tag"><el-tag :type="watchdogTag.type" effect="light" size="small" round>{{ watchdogTag.text }}</el-tag></div>
+        <span class="kpi-sub">上次结果：{{ lastResultText }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">本机服务</span>
+        <div class="kpi-value">{{ onlineServices }}<em> / {{ serviceRows.length }} 在线</em></div>
+        <span class="kpi-sub">{{ servicesCheckedAt ? '最近探测 ' + formatDateTime(servicesCheckedAt) : '尚无探测数据' }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">详情队列</span>
+        <div class="kpi-value">{{ detailQ.pending ?? 0 }}<em> 条等待</em></div>
+        <span class="kpi-sub">{{ detailQ.working ? '抓取中' : '空闲' }} · 本次完成 {{ detailQ.done ?? 0 }} / 失败 {{ detailQ.failed ?? 0 }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">下载队列</span>
+        <div class="kpi-value">{{ downloadQ.pending ?? 0 }}<em> 条等待</em></div>
+        <span class="kpi-sub">{{ downloadQ.working ? '下载中' : '空闲' }} · 库内失败 {{ formatCount(db.downloadError) }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">帖子总数</span>
+        <div class="kpi-value">{{ formatCount(db.totalPosts) }}</div>
+        <span class="kpi-sub">待抓详情 {{ formatCount(db.pendingDetail) }} · 有视频 {{ formatCount(db.videoPosts) }}</span>
+      </div>
+    </div>
+
+    <!-- 侧车 / 看门狗 -->
     <div class="runtime-grid">
-      <!-- 卡片 1：8765 重签 sidecar -->
       <el-card shadow="never" class="runtime-card">
         <template #header>
           <div class="card-head">
@@ -40,22 +74,9 @@
             <el-tag :type="sidecarTag.type" effect="light" round>{{ sidecarTag.text }}</el-tag>
           </div>
         </template>
-
-        <p class="card-role">
-          <strong class="card-role__label">作用</strong>
-          本机 Node 进程（127.0.0.1:8765），负责获取 m3u8 播放签名：优先用纯 HTTP（自动解源站 403 挑战）从详情页提取，失败时才回退 playwright-core 驱动本机 Chrome 渲染；主要承担下载签名、预取、源站刷新与 RSS 轮询等浏览器自动化任务。播放列表签名过期已由 Java 后端直接同步重签并重试，不依赖本服务（仅纯 HTTP 重签失败时把运行中的 sidecar 当作可选兜底）。
-        </p>
-
-        <el-alert
-          v-if="sidecar && sidecar.error"
-          class="card-alert"
-          :type="sidecar.running ? 'warning' : 'error'"
-          :title="'sidecar 异常：' + sidecar.error"
-          :closable="false"
-          show-icon
-        />
-
-        <el-descriptions :column="descColumns" border size="small" label-width="120px" class="runtime-desc">
+        <p class="card-role"><strong class="card-role__label">作用</strong>本机 Node 侧车（127.0.0.1:8765）：m3u8 重签（纯 HTTP 优先、浏览器兜底）、详情预取、源站刷新、RSS 轮询与视频下载。播放签名默认由 Java 后端直连完成，不依赖本服务。</p>
+        <el-alert v-if="sidecar && sidecar.error" class="card-alert" :type="sidecar.running ? 'warning' : 'error'" :title="'sidecar 异常：' + sidecar.error" :closable="false" show-icon />
+        <el-descriptions :column="descColumns" border size="small" label-width="112px" class="runtime-desc">
           <el-descriptions-item label="监听端口">{{ sidecar && sidecar.port !== null && sidecar.port !== undefined ? sidecar.port : '—' }}</el-descriptions-item>
           <el-descriptions-item label="延迟">{{ latencyText }}</el-descriptions-item>
           <el-descriptions-item label="PID">{{ pidText }}</el-descriptions-item>
@@ -64,75 +85,18 @@
           <el-descriptions-item label="运行时长">{{ uptimeText }}</el-descriptions-item>
           <el-descriptions-item label="浏览器连接">{{ browserText }}</el-descriptions-item>
           <el-descriptions-item label="接口健康"><span :class="healthClass">{{ healthText }}</span></el-descriptions-item>
-          <el-descriptions-item label="刷新型任务" :span="fullSpan">{{ refreshTaskText }}</el-descriptions-item>
-          <el-descriptions-item label="重签队列">{{ resignQueueText }}</el-descriptions-item>
-          <el-descriptions-item label="详情队列">{{ detailQueueText }}</el-descriptions-item>
-          <el-descriptions-item label="下载队列">{{ downloadQueueText }}</el-descriptions-item>
           <el-descriptions-item label="启动时间">{{ startedAtText }}</el-descriptions-item>
-          <el-descriptions-item label="服务 / 运行环境" :span="fullSpan">{{ runtimeEnvText }}</el-descriptions-item>
-          <el-descriptions-item label="日志文件" :span="fullSpan">
-            <code class="path-text">{{ (sidecar && sidecar.logFile) || '—' }}</code>
-          </el-descriptions-item>
+          <el-descriptions-item label="运行环境">{{ runtimeEnvText }}</el-descriptions-item>
+          <el-descriptions-item label="日志文件" :span="fullSpan"><code class="path-text">{{ (sidecar && sidecar.logFile) || '—' }}</code></el-descriptions-item>
         </el-descriptions>
-
         <div class="card-actions">
-          <el-button
-            type="success"
-            plain
-            icon="VideoPlay"
-            :disabled="!canStartSidecar || !!actionLoading"
-            :loading="actionLoading === 'sidecar:start'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleSidecarStart"
-          >启动</el-button>
-          <el-button
-            type="danger"
-            plain
-            icon="VideoPause"
-            :disabled="!canStopSidecar || !!actionLoading"
-            :loading="actionLoading === 'sidecar:stop'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleSidecarStop"
-          >停止</el-button>
-          <el-button
-            type="warning"
-            plain
-            icon="Refresh"
-            :disabled="!canRestartSidecar || !!actionLoading"
-            :loading="actionLoading === 'sidecar:restart'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleSidecarRestart"
-          >重启</el-button>
+          <el-button type="success" plain icon="VideoPlay" :disabled="!canStartSidecar || !!actionLoading" :loading="actionLoading === 'sidecar:start'" v-hasPermi="['monitor:runtime:operate']" @click="handleSidecarStart">启动</el-button>
+          <el-button type="danger" plain icon="VideoPause" :disabled="!canStopSidecar || !!actionLoading" :loading="actionLoading === 'sidecar:stop'" v-hasPermi="['monitor:runtime:operate']" @click="handleSidecarStop">停止</el-button>
+          <el-button type="warning" plain icon="Refresh" :disabled="!canRestartSidecar || !!actionLoading" :loading="actionLoading === 'sidecar:restart'" v-hasPermi="['monitor:runtime:operate']" @click="handleSidecarRestart">重启</el-button>
           <span class="action-hint">停止或重启后，后端播放请求或已启用的 watchdog 会自动拉起 sidecar。</span>
-        </div>
-
-        <div class="log-section">
-          <div class="log-head">
-            <span class="log-title">sidecar 最近日志</span>
-            <span class="log-sub">最多 {{ LOG_LINES }} 行 · 只读</span>
-          </div>
-          <div v-if="sidecarFiles.length > 1" class="log-tabs">
-            <button
-              v-for="file in sidecarFiles"
-              :key="file.name"
-              type="button"
-              class="log-tab"
-              :class="{ active: sidecarActive && sidecarActive.name === file.name }"
-              @click="selectSidecarLog(file.name)"
-            >{{ file.name }}</button>
-          </div>
-          <div v-if="sidecarActive" class="log-meta">
-            <span class="mono">{{ sidecarActive.name }}</span>
-            <span>{{ formatBytes(sidecarActive.sizeBytes) }} · {{ formatDateTime(sidecarActive.mtime) }}</span>
-          </div>
-          <div ref="sidecarLogRef" class="log-box">
-            <pre v-if="sidecarLogLines.length" class="log-pre">{{ sidecarLogLines.join('\n') }}</pre>
-            <div v-else class="log-empty">暂无日志</div>
-          </div>
         </div>
       </el-card>
 
-      <!-- 卡片 2：QToolsWatchdog 计划任务 -->
       <el-card shadow="never" class="runtime-card">
         <template #header>
           <div class="card-head">
@@ -143,25 +107,10 @@
             <el-tag :type="watchdogTag.type" effect="light" round>{{ watchdogTag.text }}</el-tag>
           </div>
         </template>
-
-        <p class="card-role">
-          <strong class="card-role__label">作用</strong>
-          Windows 计划任务每 5 分钟短时巡检：3307 MySQL、6379 Redis、8080 后端、80 nginx、8765 sidecar、11434 Ollama 缺位时自动拉起，清理残留的 Playwright 孤儿 Chrome，并按需运行补日期泵；独立于后端进程，后端挂了也能被它拉起。存在 data/.guard-stop 时跳过自愈，服务全部健康时不写日志。
-        </p>
-
-        <el-alert
-          v-if="watchdog && watchdog.error"
-          class="card-alert"
-          type="warning"
-          :title="'watchdog 异常：' + watchdog.error"
-          :closable="false"
-          show-icon
-        />
-
-        <el-descriptions :column="descColumns" border size="small" label-width="120px" class="runtime-desc">
-          <el-descriptions-item label="计划任务名">
-            <code class="path-text">{{ (watchdog && watchdog.taskName) || '—' }}</code>
-          </el-descriptions-item>
+        <p class="card-role"><strong class="card-role__label">作用</strong>Windows 计划任务每 5 分钟巡检 3307 MySQL、6379 Redis、8080 后端、80 nginx、8765 侧车、11434 Ollama，缺位时自动拉起；清理孤儿 Playwright Chrome，并按需运行补日期泵。存在 data/.guard-stop 时暂停自愈。</p>
+        <el-alert v-if="watchdog && watchdog.error" class="card-alert" type="warning" :title="'watchdog 异常：' + watchdog.error" :closable="false" show-icon />
+        <el-descriptions :column="descColumns" border size="small" label-width="112px" class="runtime-desc">
+          <el-descriptions-item label="计划任务名"><code class="path-text">{{ (watchdog && watchdog.taskName) || '—' }}</code></el-descriptions-item>
           <el-descriptions-item label="任务状态">{{ (watchdog && watchdog.state) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="上次运行">{{ formatDateTime(watchdog && watchdog.lastRunTime) }}</el-descriptions-item>
           <el-descriptions-item label="上次结果"><span :class="lastResultClass">{{ lastResultText }}</span></el-descriptions-item>
@@ -173,404 +122,263 @@
             </template>
             <span v-else>{{ watchdog ? '正常（未暂停）' : '—' }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="最近日志写入">{{ formatDateTime(watchdog && watchdog.lastLogAt) }}</el-descriptions-item>
-          <el-descriptions-item label="日志修改时间">{{ formatDateTime(watchdog && watchdog.logMtime) }}</el-descriptions-item>
-          <el-descriptions-item label="日志大小">{{ formatBytes(watchdog && watchdog.logSizeBytes) }}</el-descriptions-item>
           <el-descriptions-item label="注册状态">{{ registerStateText }}</el-descriptions-item>
-          <el-descriptions-item label="日志路径" :span="fullSpan">
-            <code class="path-text">{{ (watchdog && watchdog.logFile) || '—' }}</code>
-          </el-descriptions-item>
-          <el-descriptions-item label="最近一行" :span="fullSpan">
-            <code class="last-line">{{ (watchdog && watchdog.lastLogLine) || '—' }}</code>
-          </el-descriptions-item>
+          <el-descriptions-item label="日志大小">{{ formatBytes(watchdog && watchdog.logSizeBytes) }}</el-descriptions-item>
+          <el-descriptions-item label="最近日志写入">{{ formatDateTime(watchdog && watchdog.lastLogAt) }}</el-descriptions-item>
+          <el-descriptions-item label="日志路径" :span="fullSpan"><code class="path-text">{{ (watchdog && watchdog.logFile) || '—' }}</code></el-descriptions-item>
           <el-descriptions-item label="任务动作" :span="fullSpan">
             <template v-if="watchdogActions.length">
-              <div v-for="(act, index) in watchdogActions" :key="index" class="action-item">
-                <code class="path-text">{{ act }}</code>
-              </div>
+              <div v-for="(act, index) in watchdogActions" :key="index" class="action-item"><code class="path-text">{{ act }}</code></div>
             </template>
             <span v-else>—</span>
           </el-descriptions-item>
         </el-descriptions>
-
         <div class="card-actions">
-          <el-button
-            type="primary"
-            plain
-            icon="CaretRight"
-            :disabled="!canRunWatchdog || !!actionLoading"
-            :loading="actionLoading === 'watchdog:run'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleWatchdogRun"
-          >立即巡检</el-button>
-          <el-button
-            type="success"
-            plain
-            icon="CircleCheck"
-            :disabled="!canEnableWatchdog || !!actionLoading"
-            :loading="actionLoading === 'watchdog:enable'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleWatchdogEnable"
-          >启用</el-button>
-          <el-button
-            type="warning"
-            plain
-            icon="SwitchButton"
-            :disabled="!canDisableWatchdog || !!actionLoading"
-            :loading="actionLoading === 'watchdog:disable'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleWatchdogDisable"
-          >禁用</el-button>
-          <el-button
-            type="primary"
-            plain
-            icon="Plus"
-            :disabled="!!actionLoading"
-            :loading="actionLoading === 'watchdog:register'"
-            v-hasPermi="['monitor:runtime:operate']"
-            @click="handleWatchdogRegister"
-          >{{ registerLabel }}</el-button>
-        </div>
-
-        <div class="log-section">
-          <div class="log-head">
-            <span class="log-title">watchdog 最近日志</span>
-            <span class="log-sub">最多 {{ LOG_LINES }} 行 · 只读</span>
-          </div>
-          <div v-if="watchdogFiles.length > 1" class="log-tabs">
-            <button
-              v-for="file in watchdogFiles"
-              :key="file.name"
-              type="button"
-              class="log-tab"
-              :class="{ active: watchdogActive && watchdogActive.name === file.name }"
-              @click="selectWatchdogLog(file.name)"
-            >{{ file.name }}</button>
-          </div>
-          <div v-if="watchdogActive" class="log-meta">
-            <span class="mono">{{ watchdogActive.name }}</span>
-            <span>{{ formatBytes(watchdogActive.sizeBytes) }} · {{ formatDateTime(watchdogActive.mtime) }}</span>
-          </div>
-          <div ref="watchdogLogRef" class="log-box">
-            <pre v-if="watchdogLogLines.length" class="log-pre">{{ watchdogLogLines.join('\n') }}</pre>
-            <div v-else class="log-empty">暂无日志</div>
-          </div>
+          <el-button type="primary" plain icon="CaretRight" :disabled="!canRunWatchdog || !!actionLoading" :loading="actionLoading === 'watchdog:run'" v-hasPermi="['monitor:runtime:operate']" @click="handleWatchdogRun">立即巡检</el-button>
+          <el-button type="success" plain icon="CircleCheck" :disabled="!canEnableWatchdog || !!actionLoading" :loading="actionLoading === 'watchdog:enable'" v-hasPermi="['monitor:runtime:operate']" @click="handleWatchdogEnable">启用</el-button>
+          <el-button type="warning" plain icon="SwitchButton" :disabled="!canDisableWatchdog || !!actionLoading" :loading="actionLoading === 'watchdog:disable'" v-hasPermi="['monitor:runtime:operate']" @click="handleWatchdogDisable">禁用</el-button>
+          <el-button type="primary" plain icon="Plus" :disabled="!!actionLoading" :loading="actionLoading === 'watchdog:register'" v-hasPermi="['monitor:runtime:operate']" @click="handleWatchdogRegister">{{ registerLabel }}</el-button>
         </div>
       </el-card>
     </div>
 
-    <!-- ======================= 运行队列与进度 ======================= -->
-    <div class="section-head">
-      <div class="section-title-wrap">
-        <h3 class="section-title">运行队列与进度</h3>
-        <span class="section-sub">来自 sidecar /status 的实时快照，随概览每 10 秒刷新</span>
-      </div>
-      <el-tag v-if="sidecarStatus && sidecarStatus.ok" type="success" effect="plain" size="small">sidecar 在线</el-tag>
-      <el-tag v-else type="info" effect="plain" size="small">sidecar 离线 · 暂无队列数据</el-tag>
-    </div>
-
-    <div class="queue-grid">
-      <!-- 重签队列 -->
-      <el-card shadow="never" class="runtime-card queue-card">
-        <template #header>
-          <div class="card-head">
-            <div class="card-title">
-              <el-icon class="card-icon"><Key /></el-icon>
-              <span>重签队列</span>
+    <!-- 队列与进度 -->
+    <el-card shadow="never" class="runtime-card queue-card">
+      <template #header>
+        <div class="card-head">
+          <div class="card-title">
+            <el-icon class="card-icon"><List /></el-icon>
+            <span>队列与进度</span>
+          </div>
+          <div class="card-head__right">
+            <span class="card-hint">来自 sidecar /status 实时快照，每 10 秒刷新</span>
+            <el-tag v-if="sidecarStatus && sidecarStatus.ok" type="success" effect="plain" size="small">sidecar 在线</el-tag>
+            <el-tag v-else type="info" effect="plain" size="small">sidecar 离线</el-tag>
+          </div>
+        </div>
+      </template>
+      <el-tabs v-model="activeQueue" class="queue-tabs">
+        <el-tab-pane name="detail">
+          <template #label><span class="queue-tab-label">详情队列</span><span v-if="(detailQ.pending || 0) > 0" class="queue-tab-count">{{ detailQ.pending }}</span></template>
+          <div class="stat-grid">
+            <div class="stat-item"><span class="stat-label">排队等待 / 上限</span><span class="stat-value">{{ detailQ.pending ?? 0 }}<em v-if="detailQ.maxQueue"> / {{ detailQ.maxQueue }}</em></span></div>
+            <div class="stat-item"><span class="stat-label">最久等待</span><span class="stat-value">{{ formatElapsed(detailQ.oldestWaitMs) }}</span></div>
+            <div class="stat-item"><span class="stat-label">本次完成 / 失败</span><span class="stat-value">{{ detailQ.done ?? 0 }}<em> / {{ detailQ.failed ?? 0 }}</em></span></div>
+            <div class="stat-item"><span class="stat-label">优先级分布</span><span class="stat-value stat-value--sm">{{ detailPriorityText }}</span></div>
+          </div>
+          <div class="queue-cols">
+            <div class="current-box">
+              <div class="current-head">
+                <span class="queue-sub-title">当前任务</span>
+                <span class="current-elapsed">{{ detailQ.working && detailQ.current ? '已耗时 ' + formatElapsed(detailQ.current.elapsedMs) : '' }}</span>
+              </div>
+              <template v-if="detailQ.working && detailQ.current">
+                <div class="current-main">
+                  <div class="post-cell post-cell--current">
+                    <el-image v-if="detailQ.current.cover" class="post-cover" :src="detailQ.current.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                    <div v-else class="post-cover post-cover--empty">无图</div>
+                    <div class="post-main">
+                      <span class="post-title" :title="detailQ.current.title || ''">{{ detailQ.current.title || '（无标题）' }}</span>
+                      <span class="post-sub mono">#{{ detailQ.current.id }} · <el-tag :type="priorityTag(detailQ.current.priority).type" size="small" effect="light">{{ priorityTag(detailQ.current.priority).text }}</el-tag> 抓取正文与图片，单条约 5–15 秒</span>
+                    </div>
+                  </div>
+                </div>
+                <el-progress :percentage="100" :indeterminate="true" :duration="2" :show-text="false" :stroke-width="6" />
+              </template>
+              <div v-else class="current-idle">空闲 —— {{ detailIdleHint }}</div>
             </div>
-            <el-tag :type="resignStateTag.type" effect="light" round>{{ resignStateTag.text }}</el-tag>
+            <div class="drain-box">
+              <div class="current-head">
+                <span class="queue-sub-title">后台排空（补正文 / 标签 / 发布时间）</span>
+                <el-tag :type="drainStateTag.type" size="small" effect="light">{{ drainStateTag.text }}</el-tag>
+              </div>
+              <div class="kv-grid">
+                <div class="kv"><span class="kv-label">游标</span><span class="kv-value mono">{{ drain.cursor ?? '—' }}</span></div>
+                <div class="kv"><span class="kv-label">每批</span><span class="kv-value">{{ drain.batch ?? '—' }} 条</span></div>
+                <div class="kv"><span class="kv-label">累计排空</span><span class="kv-value">{{ drain.okTotal ?? 0 }} 条 / {{ drain.batches ?? 0 }} 批</span></div>
+                <div class="kv"><span class="kv-label">连续失败</span><span class="kv-value" :class="drain.strikes ? 'result-error' : ''">{{ drain.strikes ?? 0 }}</span></div>
+              </div>
+              <div v-if="!sidecarStatus" class="drain-now">sidecar 离线，暂无排空状态。</div>
+              <div v-else-if="!drain.enabled" class="drain-now">后台排空已禁用（DRAIN_ENABLED=0）</div>
+              <div v-else-if="drain.running && drain.current" class="drain-now">正在处理：{{ drain.current.wrapped ? '新一轮 · ' : '' }}ID {{ drain.current.firstId }} ~ {{ drain.current.lastId }}（{{ drain.current.count }} 条，已耗时 {{ formatElapsed(drain.current.elapsedMs) }}）</div>
+              <div v-else-if="drain.backoff" class="drain-now">退避中：{{ drain.backoffUntil ? formatDateTime(drain.backoffUntil) : '稍后' }} 后继续</div>
+              <div v-else-if="detailQ.working || (Number(detailQ.pending) || 0) > 0 || (Number(sidecarStatus.resignPending) || 0) > 0" class="drain-now">让路中：详情队列或重签请求优先，队列清空后自动继续。</div>
+              <div v-else class="drain-now">待命中 —— 每 10 秒检查一次是否有待补的帖子。</div>
+              <div v-if="drain.last" class="drain-last">
+                最近一批：{{ formatDateTime(drain.last.at) }} · 成功 {{ drain.last.ok ?? 0 }}/{{ drain.last.total ?? 0 }} · 耗时 {{ drain.last.secs ?? '—' }} 秒
+                <template v-if="drain.last.cursor"> · 游标到 {{ drain.last.cursor }}</template>
+                <template v-if="drain.last.error"> · <span class="result-error">{{ drain.last.error }}</span></template>
+              </div>
+            </div>
           </div>
-        </template>
-        <div class="stat-grid">
-          <div class="stat-item">
-            <span class="stat-label">处理中 / 排队</span>
-            <span class="stat-value">{{ resignQ.pending ?? 0 }}</span>
+          <div class="queue-sub-head">
+            <span>等待中的帖子（按执行顺序）</span>
+            <span class="queue-sub-hint">共 {{ detailItems.length }} 条</span>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">签名缓存</span>
-            <span class="stat-value">{{ resignQ.cacheSize ?? '—' }}<em v-if="resignQ.cacheMax"> / {{ resignQ.cacheMax }}</em></span>
+          <el-table :data="detailItems" size="small" max-height="320" empty-text="详情队列为空">
+            <el-table-column type="index" label="#" width="48" />
+            <el-table-column label="帖子" min-width="320">
+              <template #default="{ row }">
+                <div class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">#{{ row.id }}</span>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="优先级" width="88"><template #default="{ row }"><el-tag :type="priorityTag(row.priority).type" size="small" effect="light">{{ priorityTag(row.priority).text }}</el-tag></template></el-table-column>
+            <el-table-column label="入队时间" width="150"><template #default="{ row }">{{ formatDateTime(row.enqueuedAt) }}</template></el-table-column>
+            <el-table-column label="已等待" width="90"><template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template></el-table-column>
+          </el-table>
+          <div class="queue-sub-head"><span>最近完成记录</span><span class="queue-sub-hint">最多 12 条</span></div>
+          <el-table :data="detailRecent" size="small" max-height="260" empty-text="本次 sidecar 启动后暂无详情抓取记录">
+            <el-table-column label="时间" width="150"><template #default="{ row }">{{ formatDateTime(row.at) }}</template></el-table-column>
+            <el-table-column label="帖子" min-width="300">
+              <template #default="{ row }">
+                <div class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">#{{ row.id }}</span>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="优先级" width="76"><template #default="{ row }">{{ priorityTag(row.priority).text }}</template></el-table-column>
+            <el-table-column label="结果" width="76"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? '成功' : '失败' }}</el-tag></template></el-table-column>
+            <el-table-column label="耗时" width="84"><template #default="{ row }">{{ formatDurationSec(row.ms) }}</template></el-table-column>
+            <el-table-column label="输出摘要" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane name="resign">
+          <template #label><span class="queue-tab-label">重签队列</span><span v-if="(resignQ.pending || 0) > 0" class="queue-tab-count">{{ resignQ.pending }}</span></template>
+          <div class="stat-grid">
+            <div class="stat-item"><span class="stat-label">处理中 / 排队</span><span class="stat-value">{{ resignQ.pending ?? 0 }}</span></div>
+            <div class="stat-item"><span class="stat-label">签名缓存</span><span class="stat-value">{{ resignQ.cacheSize ?? '—' }}<em v-if="resignQ.cacheMax"> / {{ resignQ.cacheMax }}</em></span></div>
+            <div class="stat-item"><span class="stat-label">最近耗时</span><span class="stat-value">{{ resignLast && resignLast.ms !== null && resignLast.ms !== undefined ? resignLast.ms + ' ms' : '—' }}</span></div>
+            <div class="stat-item"><span class="stat-label">最近结果</span><span class="stat-value stat-value--sm" :class="resignLastClass">{{ resignLastText }}</span></div>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">最近耗时</span>
-            <span class="stat-value">{{ resignLast && resignLast.ms !== null && resignLast.ms !== undefined ? resignLast.ms + ' ms' : '—' }}</span>
+          <div class="queue-sub-head"><span>正在处理的请求</span><span class="queue-sub-hint">{{ resignInflight.length }} 条</span></div>
+          <el-table :data="resignInflight" size="small" max-height="240" empty-text="当前没有正在处理的重签请求">
+            <el-table-column label="帖子" min-width="300">
+              <template #default="{ row }">
+                <div v-if="row.cover || row.title" class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">{{ row.id ? '#' + row.id : '…' + (row.urlTail || '') }}</span>
+                  </div>
+                </div>
+                <span v-else class="mono">{{ resignTarget(row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="播放地址尾部" min-width="160"><template #default="{ row }"><span class="mono" :title="row.urlTail">{{ row.urlTail || '—' }}</span></template></el-table-column>
+            <el-table-column label="已等待" width="90"><template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template></el-table-column>
+          </el-table>
+          <div class="queue-sub-head"><span>最近完成记录</span><span class="queue-sub-hint">最多 12 条</span></div>
+          <el-table :data="resignRecent" size="small" max-height="280" empty-text="本次 sidecar 启动后暂无重签记录">
+            <el-table-column label="时间" width="150"><template #default="{ row }">{{ formatDateTime(row.at) }}</template></el-table-column>
+            <el-table-column label="帖子" min-width="280">
+              <template #default="{ row }">
+                <div v-if="row.cover || row.title" class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">{{ row.id ? '#' + row.id : '…' + (row.urlTail || '') }}</span>
+                  </div>
+                </div>
+                <span v-else class="mono">{{ resignTarget(row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="结果" width="92"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? row.count + ' 条' : '失败' }}</el-tag></template></el-table-column>
+            <el-table-column label="耗时" width="84"><template #default="{ row }">{{ row.ms !== null && row.ms !== undefined ? row.ms + ' ms' : '—' }}</template></el-table-column>
+            <el-table-column label="备注" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.error || (row.cached ? '命中缓存' : '新签名') }}</template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane name="download">
+          <template #label><span class="queue-tab-label">下载队列</span><span v-if="(downloadQ.pending || 0) > 0" class="queue-tab-count">{{ downloadQ.pending }}</span></template>
+          <div class="stat-grid stat-grid--6">
+            <div class="stat-item"><span class="stat-label">排队等待</span><span class="stat-value">{{ downloadQ.pending ?? 0 }}</span></div>
+            <div class="stat-item"><span class="stat-label">处理中</span><span class="stat-value">{{ downloadQ.working ? '是' : '否' }}</span></div>
+            <div class="stat-item"><span class="stat-label">库内已完成</span><span class="stat-value">{{ formatCount(db.downloadDone) }}</span></div>
+            <div class="stat-item"><span class="stat-label">库内下载中</span><span class="stat-value">{{ formatCount(db.downloadRunning) }}</span></div>
+            <div class="stat-item"><span class="stat-label">库内失败</span><span class="stat-value" :class="db.downloadError ? 'result-error' : ''">{{ formatCount(db.downloadError) }}</span></div>
+            <div class="stat-item"><span class="stat-label">最近一次耗时</span><span class="stat-value">{{ downloadLast && downloadLast.secs !== null && downloadLast.secs !== undefined ? downloadLast.secs + ' 秒' : '—' }}</span></div>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">最近结果</span>
-            <span class="stat-value stat-value--sm" :class="resignLastClass">{{ resignLastText }}</span>
-          </div>
-        </div>
-        <div class="queue-sub-head">
-          <span>正在处理的请求</span>
-          <span class="queue-sub-hint">{{ resignInflight.length }} 条</span>
-        </div>
-        <el-table :data="resignInflight" size="small" max-height="180" empty-text="当前没有正在处理的重签请求">
-          <el-table-column label="帖子 ID" width="110">
-            <template #default="{ row }"><span class="mono">{{ row.id ?? '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="播放地址尾部" min-width="150">
-            <template #default="{ row }"><span class="mono" :title="row.urlTail">{{ row.urlTail || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="已等待" width="100">
-            <template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template>
-          </el-table-column>
-        </el-table>
-        <div class="queue-sub-head">
-          <span>最近完成记录</span>
-          <span class="queue-sub-hint">最多 12 条</span>
-        </div>
-        <el-table :data="resignRecent" size="small" max-height="220" empty-text="本次 sidecar 启动后暂无重签记录">
-          <el-table-column label="时间" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.at) }}</template>
-          </el-table-column>
-          <el-table-column label="对象" min-width="110">
-            <template #default="{ row }"><span class="mono">{{ resignTarget(row) }}</span></template>
-          </el-table-column>
-          <el-table-column label="结果" width="92">
-            <template #default="{ row }">
-              <el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? row.count + ' 条' : '失败' }}</el-tag>
+          <div class="current-box">
+            <div class="current-head">
+              <span class="queue-sub-title">当前下载</span>
+              <span class="current-elapsed">{{ downloadQ.current ? '已耗时 ' + formatElapsed(downloadQ.current.elapsedMs) : '' }}</span>
+            </div>
+            <template v-if="downloadQ.current">
+              <div class="current-main">
+                <div class="post-cell post-cell--current">
+                  <el-image v-if="downloadQ.current.cover" class="post-cover" :src="downloadQ.current.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="downloadQ.current.title || ''">{{ downloadQ.current.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">#{{ downloadQ.current.id }} · 第 {{ (downloadQ.current.index || 0) + 1 }} 段（{{ downloadQ.current.index > 0 ? 'v' + (downloadQ.current.index + 1) + '.mp4' : 'video.mp4' }}）</span>
+                  </div>
+                </div>
+                <el-tag size="small" effect="light" type="primary">{{ downloadQ.current.phase || '处理中' }}</el-tag>
+                <span v-if="downloadQ.current.durationSec" class="current-hint">视频时长 {{ formatUptime(downloadQ.current.durationSec) }}</span>
+              </div>
+              <el-progress :percentage="downloadPercent" :indeterminate="downloadIndeterminate" :duration="2" :show-text="!downloadIndeterminate" :stroke-width="10" />
             </template>
-          </el-table-column>
-          <el-table-column label="耗时" width="84">
-            <template #default="{ row }">{{ row.ms !== null && row.ms !== undefined ? row.ms + ' ms' : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="备注" min-width="120" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.error || (row.cached ? '命中缓存' : '新签名') }}</template>
-          </el-table-column>
-        </el-table>
-      </el-card>
+            <div v-else class="current-idle">空闲 —— 没有正在进行的下载任务</div>
+          </div>
+          <div class="queue-sub-head"><span>排队中的下载（按顺序）</span><span class="queue-sub-hint">共 {{ downloadItems.length }} 条</span></div>
+          <el-table :data="downloadItems" size="small" max-height="300" empty-text="下载队列为空">
+            <el-table-column type="index" label="#" width="48" />
+            <el-table-column label="帖子" min-width="300">
+              <template #default="{ row }">
+                <div class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">#{{ row.id }}</span>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="分段" width="90"><template #default="{ row }">第 {{ (row.index || 0) + 1 }} 段</template></el-table-column>
+            <el-table-column label="输出文件" min-width="180"><template #default="{ row }"><code class="path-text">{{ downloadFileName(row) }}</code></template></el-table-column>
+          </el-table>
+          <div class="queue-sub-head"><span>最近下载记录</span><span class="queue-sub-hint">最多 12 条</span></div>
+          <el-table :data="downloadRecent" size="small" max-height="280" empty-text="本次 sidecar 启动后暂无下载记录">
+            <el-table-column label="时间" width="150"><template #default="{ row }">{{ formatDateTime(row.at) }}</template></el-table-column>
+            <el-table-column label="帖子" min-width="280">
+              <template #default="{ row }">
+                <div class="post-cell">
+                  <el-image v-if="row.cover" class="post-cover" :src="row.cover" fit="cover"><template #error><div class="post-cover__empty">无图</div></template></el-image>
+                  <div v-else class="post-cover post-cover--empty">无图</div>
+                  <div class="post-main">
+                    <span class="post-title" :title="row.title || ''">{{ row.title || '（无标题）' }}</span>
+                    <span class="post-sub mono">#{{ row.id }}</span>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="分段" width="80"><template #default="{ row }">第 {{ (row.index || 0) + 1 }} 段</template></el-table-column>
+            <el-table-column label="结果" width="76"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? '完成' : '失败' }}</el-tag></template></el-table-column>
+            <el-table-column label="大小" width="84"><template #default="{ row }">{{ row.sizeMb ? row.sizeMb + ' MB' : '—' }}</template></el-table-column>
+            <el-table-column label="耗时" width="78"><template #default="{ row }">{{ row.secs !== null && row.secs !== undefined ? row.secs + ' 秒' : '—' }}</template></el-table-column>
+            <el-table-column label="文件 / 错误" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
 
-      <!-- 详情队列 -->
-      <el-card shadow="never" class="runtime-card queue-card">
-        <template #header>
-          <div class="card-head">
-            <div class="card-title">
-              <el-icon class="card-icon"><List /></el-icon>
-              <span>详情队列</span>
-            </div>
-            <el-tag :type="detailStateTag.type" effect="light" round>{{ detailStateTag.text }}</el-tag>
-          </div>
-        </template>
-        <div class="stat-grid">
-          <div class="stat-item">
-            <span class="stat-label">排队等待</span>
-            <span class="stat-value">{{ detailQ.pending ?? 0 }}<em v-if="detailQ.maxQueue"> / {{ detailQ.maxQueue }}</em></span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">最久等待</span>
-            <span class="stat-value">{{ formatElapsed(detailQ.oldestWaitMs) }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">本次完成 / 失败</span>
-            <span class="stat-value">{{ detailQ.done ?? 0 }}<em> / {{ detailQ.failed ?? 0 }}</em></span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">优先级分布</span>
-            <span class="stat-value stat-value--sm">{{ detailPriorityText }}</span>
-          </div>
-        </div>
-        <div class="current-box">
-          <div class="current-head">
-            <span class="queue-sub-title">当前任务</span>
-            <span class="current-elapsed">{{ detailQ.working && detailQ.current ? '已耗时 ' + formatElapsed(detailQ.current.elapsedMs) : '' }}</span>
-          </div>
-          <template v-if="detailQ.working && detailQ.current">
-            <div class="current-main">
-              <span class="mono">帖子 #{{ detailQ.current.id }}</span>
-              <el-tag :type="priorityTag(detailQ.current.priority).type" size="small" effect="light">{{ priorityTag(detailQ.current.priority).text }}</el-tag>
-              <span class="current-hint">抓取正文与图片，单条约 5–15 秒</span>
-            </div>
-            <el-progress :percentage="100" :indeterminate="true" :duration="2" :show-text="false" :stroke-width="6" />
-          </template>
-          <div v-else class="current-idle">空闲 —— {{ detailIdleHint }}</div>
-        </div>
-        <div class="drain-box">
-          <div class="current-head">
-            <span class="queue-sub-title">后台排空（补正文 / 标签 / 发布时间）</span>
-            <el-tag :type="drainStateTag.type" size="small" effect="light">{{ drainStateTag.text }}</el-tag>
-          </div>
-          <div class="kv-grid">
-            <div class="kv"><span class="kv-label">游标</span><span class="kv-value mono">{{ drain.cursor ?? '—' }}</span></div>
-            <div class="kv"><span class="kv-label">每批</span><span class="kv-value">{{ drain.batch ?? '—' }} 条</span></div>
-            <div class="kv"><span class="kv-label">累计排空</span><span class="kv-value">{{ drain.okTotal ?? 0 }} 条 / {{ drain.batches ?? 0 }} 批</span></div>
-            <div class="kv"><span class="kv-label">连续失败</span><span class="kv-value" :class="drain.strikes ? 'result-error' : ''">{{ drain.strikes ?? 0 }}</span></div>
-          </div>
-          <div v-if="!sidecarStatus" class="drain-now">sidecar 离线，暂无排空状态。</div>
-          <div v-else-if="!drain.enabled" class="drain-now">后台排空已禁用（DRAIN_ENABLED=0）</div>
-          <div v-else-if="drain.running && drain.current" class="drain-now">
-            正在处理：{{ drain.current.wrapped ? '新一轮 · ' : '' }}ID {{ drain.current.firstId }} ~ {{ drain.current.lastId }}（{{ drain.current.count }} 条，已耗时 {{ formatElapsed(drain.current.elapsedMs) }}）
-          </div>
-          <div v-else-if="drain.backoff" class="drain-now">
-            退避中：{{ drain.backoffUntil ? formatDateTime(drain.backoffUntil) : '稍后' }} 后继续
-          </div>
-          <div v-else-if="detailQ.working || (Number(detailQ.pending) || 0) > 0 || (Number(sidecarStatus.resignPending) || 0) > 0" class="drain-now">
-            让路中：详情队列或重签请求优先，队列清空后自动继续。
-          </div>
-          <div v-else class="drain-now">待命中 —— 每 10 秒检查一次是否有待补的帖子。</div>
-          <div v-if="drain.last" class="drain-last">
-            最近一批：{{ formatDateTime(drain.last.at) }} · 成功 {{ drain.last.ok ?? 0 }}/{{ drain.last.total ?? 0 }} · 耗时 {{ drain.last.secs ?? '—' }} 秒
-            <template v-if="drain.last.cursor"> · 游标到 {{ drain.last.cursor }}</template>
-            <template v-if="drain.last.error"> · <span class="result-error">{{ drain.last.error }}</span></template>
-          </div>
-        </div>
-        <div class="queue-sub-head">
-          <span>等待中的帖子（按执行顺序）</span>
-          <span class="queue-sub-hint">共 {{ detailItems.length }} 条</span>
-        </div>
-        <el-table :data="detailItems" size="small" max-height="240" empty-text="详情队列为空">
-          <el-table-column type="index" label="#" width="52" />
-          <el-table-column label="帖子 ID" width="104">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
-          <el-table-column label="优先级" width="88">
-            <template #default="{ row }">
-              <el-tag :type="priorityTag(row.priority).type" size="small" effect="light">{{ priorityTag(row.priority).text }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="入队时间" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.enqueuedAt) }}</template>
-          </el-table-column>
-          <el-table-column label="已等待" min-width="90">
-            <template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template>
-          </el-table-column>
-        </el-table>
-        <div class="queue-sub-head">
-          <span>最近完成记录</span>
-          <span class="queue-sub-hint">最多 12 条</span>
-        </div>
-        <el-table :data="detailRecent" size="small" max-height="220" empty-text="本次 sidecar 启动后暂无详情抓取记录">
-          <el-table-column label="时间" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.at) }}</template>
-          </el-table-column>
-          <el-table-column label="帖子" width="96">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
-          <el-table-column label="优先级" width="80">
-            <template #default="{ row }">{{ priorityTag(row.priority).text }}</template>
-          </el-table-column>
-          <el-table-column label="结果" width="76">
-            <template #default="{ row }">
-              <el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? '成功' : '失败' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="耗时" width="84">
-            <template #default="{ row }">{{ formatDurationSec(row.ms) }}</template>
-          </el-table-column>
-          <el-table-column label="输出摘要" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template>
-          </el-table-column>
-        </el-table>
-      </el-card>
-
-      <!-- 下载队列 -->
-      <el-card shadow="never" class="runtime-card queue-card queue-card--wide">
-        <template #header>
-          <div class="card-head">
-            <div class="card-title">
-              <el-icon class="card-icon"><Download /></el-icon>
-              <span>下载队列</span>
-            </div>
-            <el-tag :type="downloadStateTag.type" effect="light" round>{{ downloadStateTag.text }}</el-tag>
-          </div>
-        </template>
-        <div class="stat-grid stat-grid--6">
-          <div class="stat-item">
-            <span class="stat-label">排队等待</span>
-            <span class="stat-value">{{ downloadQ.pending ?? 0 }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">处理中</span>
-            <span class="stat-value">{{ downloadQ.working ? '是' : '否' }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">库内已完成</span>
-            <span class="stat-value">{{ formatCount(db.downloadDone) }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">库内下载中</span>
-            <span class="stat-value">{{ formatCount(db.downloadRunning) }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">库内失败</span>
-            <span class="stat-value" :class="db.downloadError ? 'result-error' : ''">{{ formatCount(db.downloadError) }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">最近一次耗时</span>
-            <span class="stat-value">{{ downloadLast && downloadLast.secs !== null && downloadLast.secs !== undefined ? downloadLast.secs + ' 秒' : '—' }}</span>
-          </div>
-        </div>
-        <div class="current-box">
-          <div class="current-head">
-            <span class="queue-sub-title">当前下载</span>
-            <span class="current-elapsed">{{ downloadQ.current ? '已耗时 ' + formatElapsed(downloadQ.current.elapsedMs) : '' }}</span>
-          </div>
-          <template v-if="downloadQ.current">
-            <div class="current-main">
-              <span class="mono">帖子 #{{ downloadQ.current.id }}</span>
-              <span class="current-sep">·</span>
-              <span>第 {{ (downloadQ.current.index || 0) + 1 }} 段（{{ downloadQ.current.index > 0 ? 'v' + (downloadQ.current.index + 1) + '.mp4' : 'video.mp4' }}）</span>
-              <el-tag size="small" effect="light" type="primary">{{ downloadQ.current.phase || '处理中' }}</el-tag>
-              <span v-if="downloadQ.current.durationSec" class="current-hint">视频时长 {{ formatUptime(downloadQ.current.durationSec) }}</span>
-            </div>
-            <el-progress :percentage="downloadPercent" :indeterminate="downloadIndeterminate" :duration="2" :show-text="!downloadIndeterminate" :stroke-width="10" />
-          </template>
-          <div v-else class="current-idle">空闲 —— 没有正在进行的下载任务</div>
-        </div>
-        <div class="queue-sub-head">
-          <span>排队中的下载（按顺序）</span>
-          <span class="queue-sub-hint">共 {{ downloadItems.length }} 条</span>
-        </div>
-        <el-table :data="downloadItems" size="small" max-height="200" empty-text="下载队列为空">
-          <el-table-column type="index" label="#" width="52" />
-          <el-table-column label="帖子 ID" width="120">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
-          <el-table-column label="分段" width="100">
-            <template #default="{ row }">第 {{ (row.index || 0) + 1 }} 段</template>
-          </el-table-column>
-          <el-table-column label="输出文件" min-width="180">
-            <template #default="{ row }"><code class="path-text">{{ downloadFileName(row) }}</code></template>
-          </el-table-column>
-        </el-table>
-        <div class="queue-sub-head">
-          <span>最近下载记录</span>
-          <span class="queue-sub-hint">最多 12 条</span>
-        </div>
-        <el-table :data="downloadRecent" size="small" max-height="220" empty-text="本次 sidecar 启动后暂无下载记录">
-          <el-table-column label="时间" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.at) }}</template>
-          </el-table-column>
-          <el-table-column label="帖子" width="96">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
-          <el-table-column label="分段" width="86">
-            <template #default="{ row }">第 {{ (row.index || 0) + 1 }} 段</template>
-          </el-table-column>
-          <el-table-column label="结果" width="76">
-            <template #default="{ row }">
-              <el-tag :type="row.ok ? 'success' : 'danger'" size="small" effect="light">{{ row.ok ? '完成' : '失败' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="大小" width="88">
-            <template #default="{ row }">{{ row.sizeMb ? row.sizeMb + ' MB' : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="耗时" width="84">
-            <template #default="{ row }">{{ row.secs !== null && row.secs !== undefined ? row.secs + ' 秒' : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="文件 / 错误" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template>
-          </el-table-column>
-        </el-table>
-      </el-card>
-    </div>
-
-    <!-- ======================= 后台定时任务 / 服务器 / 本机服务 ======================= -->
-    <div class="section-head">
-      <div class="section-title-wrap">
-        <h3 class="section-title">后台定时任务 · 服务器 · 本机服务</h3>
-        <span class="section-sub">定时任务来自 sidecar /status，服务器与本机服务由 Java 后端实时采集</span>
-      </div>
-    </div>
-
+    <!-- 后台定时任务 + 服务器与数据 -->
     <div class="runtime-grid">
       <el-card shadow="never" class="runtime-card">
         <template #header>
@@ -583,7 +391,7 @@
           </div>
         </template>
         <el-table :data="taskRows" size="small" empty-text="sidecar 离线，暂无任务数据">
-          <el-table-column label="任务" min-width="140">
+          <el-table-column label="任务" min-width="150">
             <template #default="{ row }">
               <div class="task-cell">
                 <span class="task-name">{{ row.name }}</span>
@@ -591,23 +399,11 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="88">
-            <template #default="{ row }">
-              <el-tag :type="row.tag.type" size="small" effect="light">{{ row.tag.text }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="周期" width="70">
-            <template #default="{ row }">{{ row.every || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="上次开始" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.startAt) }}</template>
-          </el-table-column>
-          <el-table-column label="耗时" width="84">
-            <template #default="{ row }">{{ row.durationMs !== null && row.durationMs !== undefined ? formatDurationSec(row.durationMs) : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="最近结果" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template>
-          </el-table-column>
+          <el-table-column label="状态" width="84"><template #default="{ row }"><el-tag :type="row.tag.type" size="small" effect="light">{{ row.tag.text }}</el-tag></template></el-table-column>
+          <el-table-column label="周期" width="60"><template #default="{ row }">{{ row.every || '—' }}</template></el-table-column>
+          <el-table-column label="上次开始" width="140"><template #default="{ row }">{{ formatDateTime(row.startAt) }}</template></el-table-column>
+          <el-table-column label="耗时" width="76"><template #default="{ row }">{{ row.durationMs !== null && row.durationMs !== undefined ? formatDurationSec(row.durationMs) : '—' }}</template></el-table-column>
+          <el-table-column label="最近结果" min-width="140" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.message || '—' }}</span></template></el-table-column>
         </el-table>
       </el-card>
 
@@ -621,7 +417,7 @@
             <span class="card-hint">Java 后端实时采集</span>
           </div>
         </template>
-        <el-descriptions :column="descColumns" border size="small" label-width="104px" class="runtime-desc">
+        <el-descriptions :column="descColumns" border size="small" label-width="96px" class="runtime-desc">
           <el-descriptions-item label="主机名">{{ systemInfo.hostname || '—' }}</el-descriptions-item>
           <el-descriptions-item label="操作系统">{{ systemInfo.os || '—' }}</el-descriptions-item>
           <el-descriptions-item label="Java">{{ systemInfo.javaVersion || '—' }}</el-descriptions-item>
@@ -631,41 +427,29 @@
           <el-descriptions-item label="CPU">{{ cpuText }}</el-descriptions-item>
           <el-descriptions-item label="系统内存">{{ memorySummaryText }}</el-descriptions-item>
           <el-descriptions-item label="数据盘" :span="fullSpan">{{ diskText }}</el-descriptions-item>
-          <el-descriptions-item label="数据目录" :span="fullSpan">
-            <code class="path-text">{{ systemInfo.home || '—' }}</code>
-          </el-descriptions-item>
+          <el-descriptions-item label="数据目录" :span="fullSpan"><code class="path-text">{{ systemInfo.home || '—' }}</code></el-descriptions-item>
         </el-descriptions>
-
-        <div class="queue-sub-head">
-          <span>帖子数据（tool_web_post）</span>
-          <span class="queue-sub-hint">{{ db.at ? '统计于 ' + formatDateTime(db.at) : 'sidecar 未连接' }}</span>
-        </div>
-        <div class="stat-grid stat-grid--4">
-          <div class="stat-item">
-            <span class="stat-label">帖子总数</span>
-            <span class="stat-value">{{ formatCount(db.totalPosts) }}</span>
+        <div class="db-block">
+          <div class="queue-sub-head">
+            <span>帖子数据（tool_web_post）</span>
+            <span class="queue-sub-hint">{{ db.at ? '统计于 ' + formatDateTime(db.at) : 'sidecar 未连接' }}</span>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">已抓详情</span>
-            <span class="stat-value">{{ formatCount(db.hasDetail) }}</span>
+          <div class="stat-grid stat-grid--4">
+            <div class="stat-item"><span class="stat-label">帖子总数</span><span class="stat-value">{{ formatCount(db.totalPosts) }}</span></div>
+            <div class="stat-item"><span class="stat-label">已抓详情</span><span class="stat-value">{{ formatCount(db.hasDetail) }}</span></div>
+            <div class="stat-item"><span class="stat-label">待抓详情</span><span class="stat-value" :class="db.pendingDetail ? 'stat-warn' : ''">{{ formatCount(db.pendingDetail) }}</span></div>
+            <div class="stat-item"><span class="stat-label">有视频</span><span class="stat-value">{{ formatCount(db.videoPosts) }}</span></div>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">待抓详情</span>
-            <span class="stat-value" :class="db.pendingDetail ? 'stat-warn' : ''">{{ formatCount(db.pendingDetail) }}</span>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">有视频</span>
-            <span class="stat-value">{{ formatCount(db.videoPosts) }}</span>
+          <div class="db-meta">
+            <span>死链（已停抓）<b>{{ formatCount(db.deadLinks) }}</b></span>
+            <span>最新入库 <b>{{ formatDateTime(db.latestCreatedAt) }}</b></span>
+            <span>最近更新 <b>{{ formatDateTime(db.latestUpdatedAt) }}</b></span>
           </div>
         </div>
-        <el-descriptions :column="1" border size="small" label-width="140px" class="runtime-desc data-desc">
-          <el-descriptions-item label="死链（已停抓）">{{ formatCount(db.deadLinks) }}</el-descriptions-item>
-          <el-descriptions-item label="最新入库帖子">{{ formatDateTime(db.latestCreatedAt) }}</el-descriptions-item>
-          <el-descriptions-item label="最近更新时间">{{ formatDateTime(db.latestUpdatedAt) }}</el-descriptions-item>
-        </el-descriptions>
       </el-card>
     </div>
 
+    <!-- 本机服务 -->
     <el-card shadow="never" class="runtime-card">
       <template #header>
         <div class="card-head">
@@ -677,7 +461,7 @@
         </div>
       </template>
       <el-table :data="serviceRows" size="small" empty-text="后端未返回服务列表">
-        <el-table-column label="服务" width="150">
+        <el-table-column label="服务" width="140">
           <template #default="{ row }">
             <div class="task-cell">
               <span class="task-name">{{ row.name }}</span>
@@ -685,36 +469,64 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="96">
-          <template #default="{ row }">
-            <el-tag :type="row.listening ? 'success' : 'danger'" size="small" effect="light">{{ row.listening ? '监听中' : '未监听' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="端口" width="78">
-          <template #default="{ row }"><span class="mono">{{ row.port ?? '—' }}</span></template>
-        </el-table-column>
-        <el-table-column label="PID" width="88">
-          <template #default="{ row }"><span class="mono">{{ row.pid ?? '—' }}</span></template>
-        </el-table-column>
-        <el-table-column label="进程" width="110">
-          <template #default="{ row }"><span class="mono">{{ row.processName || '—' }}</span></template>
-        </el-table-column>
-        <el-table-column label="内存" width="96">
-          <template #default="{ row }">{{ row.memoryMb !== null && row.memoryMb !== undefined ? formatMegabytes(row.memoryMb) : '—' }}</template>
-        </el-table-column>
-        <el-table-column label="职责" min-width="170">
-          <template #default="{ row }">{{ row.role || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="访问地址" min-width="170">
-          <template #default="{ row }">
-            <a v-if="row.url" class="service-link" :href="row.url" target="_blank" rel="noopener">{{ row.url }}</a>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
+        <el-table-column label="状态" width="88"><template #default="{ row }"><el-tag :type="row.listening ? 'success' : 'danger'" size="small" effect="light">{{ row.listening ? '监听中' : '未监听' }}</el-tag></template></el-table-column>
+        <el-table-column label="端口" width="72"><template #default="{ row }"><span class="mono">{{ row.port ?? '—' }}</span></template></el-table-column>
+        <el-table-column label="PID" width="82"><template #default="{ row }"><span class="mono">{{ row.pid ?? '—' }}</span></template></el-table-column>
+        <el-table-column label="进程" width="140"><template #default="{ row }"><span class="mono">{{ row.processName || '—' }}</span></template></el-table-column>
+        <el-table-column label="内存" width="88"><template #default="{ row }">{{ row.memoryMb !== null && row.memoryMb !== undefined ? formatMegabytes(row.memoryMb) : '—' }}</template></el-table-column>
+        <el-table-column label="职责" min-width="180"><template #default="{ row }">{{ row.role || '—' }}</template></el-table-column>
+        <el-table-column label="访问地址" min-width="170"><template #default="{ row }"><a v-if="row.url" class="service-link" :href="row.url" target="_blank" rel="noopener">{{ row.url }}</a><span v-else>—</span></template></el-table-column>
       </el-table>
       <div class="service-foot">
         <span v-if="watchdog && watchdog.guardStop" class="result-error">自愈已暂停（data/.guard-stop 存在），缺失的服务不会被自动拉起。</span>
         <span v-else>QToolsWatchdog 每 5 分钟巡检 3307 / 6379 / 8080 / 80 / 8765 / 11434 端口，缺位自动拉起。</span>
+      </div>
+    </el-card>
+
+    <!-- 运行日志 -->
+    <el-card shadow="never" class="runtime-card logs-card">
+      <template #header>
+        <div class="card-head">
+          <div class="card-title">
+            <el-icon class="card-icon"><Document /></el-icon>
+            <span>运行日志</span>
+          </div>
+          <div class="log-actions">
+            <div class="seg">
+              <button type="button" class="seg-btn" :class="{ active: logSource === 'sidecar' }" @click="switchLogSource('sidecar')">sidecar</button>
+              <button type="button" class="seg-btn" :class="{ active: logSource === 'watchdog' }" @click="switchLogSource('watchdog')">watchdog</button>
+            </div>
+            <el-button link type="primary" size="small" @click="toggleLogs">{{ logsOpen ? '收起日志' : '展开日志' }}</el-button>
+          </div>
+        </div>
+      </template>
+      <div v-if="logSource === 'sidecar'">
+        <div v-if="!logsOpen" class="log-preview mono">{{ logPreviewText }}</div>
+        <template v-else>
+          <div class="log-head"><span class="log-title">sidecar 最近日志</span><span class="log-sub">最多 {{ LOG_LINES }} 行 · 只读</span></div>
+          <div v-if="sidecarFiles.length > 1" class="log-tabs">
+            <button v-for="file in sidecarFiles" :key="file.name" type="button" class="log-tab" :class="{ active: sidecarActive && sidecarActive.name === file.name }" @click="selectSidecarLog(file.name)">{{ file.name }}</button>
+          </div>
+          <div v-if="sidecarActive" class="log-meta"><span class="mono">{{ sidecarActive.name }}</span><span>{{ formatBytes(sidecarActive.sizeBytes) }} · {{ formatDateTime(sidecarActive.mtime) }}</span></div>
+          <div ref="sidecarLogRef" class="log-box">
+            <pre v-if="sidecarLogLines.length" class="log-pre">{{ sidecarLogLines.join('\n') }}</pre>
+            <div v-else class="log-empty">暂无日志</div>
+          </div>
+        </template>
+      </div>
+      <div v-else>
+        <div v-if="!logsOpen" class="log-preview mono">{{ logPreviewText }}</div>
+        <template v-else>
+          <div class="log-head"><span class="log-title">watchdog 最近日志</span><span class="log-sub">最多 {{ LOG_LINES }} 行 · 只读</span></div>
+          <div v-if="watchdogFiles.length > 1" class="log-tabs">
+            <button v-for="file in watchdogFiles" :key="file.name" type="button" class="log-tab" :class="{ active: watchdogActive && watchdogActive.name === file.name }" @click="selectWatchdogLog(file.name)">{{ file.name }}</button>
+          </div>
+          <div v-if="watchdogActive" class="log-meta"><span class="mono">{{ watchdogActive.name }}</span><span>{{ formatBytes(watchdogActive.sizeBytes) }} · {{ formatDateTime(watchdogActive.mtime) }}</span></div>
+          <div ref="watchdogLogRef" class="log-box">
+            <pre v-if="watchdogLogLines.length" class="log-pre">{{ watchdogLogLines.join('\n') }}</pre>
+            <div v-else class="log-empty">暂无日志</div>
+          </div>
+        </template>
       </div>
     </el-card>
   </div>
@@ -774,6 +586,9 @@ const watchdogActiveFile = ref('')
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
 const sidecarLogRef = ref(null)
 const watchdogLogRef = ref(null)
+const activeQueue = ref('detail')
+const logsOpen = ref(false)
+const logSource = ref('sidecar')
 
 let timer = null
 let refreshSeq = 0
@@ -930,6 +745,25 @@ const watchdogLogLines = computed(() => {
   return Array.isArray(lines) ? lines : []
 })
 
+const logPreviewText = computed(() => {
+  const lines = logSource.value === 'sidecar' ? sidecarLogLines.value : watchdogLogLines.value
+  return lines.length ? lines[lines.length - 1] : '暂无日志'
+})
+
+function switchLogSource(src) {
+  logSource.value = src === 'watchdog' ? 'watchdog' : 'sidecar'
+  if (logsOpen.value) {
+    nextTick(() => scrollLogsToBottom())
+  }
+}
+
+function toggleLogs() {
+  logsOpen.value = !logsOpen.value
+  if (logsOpen.value) {
+    nextTick(() => scrollLogsToBottom())
+  }
+}
+
 /* ------------------------------ 队列与遥测 ------------------------------ */
 
 const EMPTY_QUEUES = { resign: {}, detail: {}, download: {} }
@@ -940,6 +774,7 @@ const systemInfo = computed(() => (overview.value && overview.value.system) || {
 const services = computed(() => (overview.value && overview.value.services) || {})
 const serviceRows = computed(() => (Array.isArray(services.value.items) ? services.value.items : []))
 const servicesCheckedAt = computed(() => services.value.checkedAt || null)
+const onlineServices = computed(() => serviceRows.value.filter((item) => item && item.listening).length)
 
 const PRIORITY_LABELS = {
   open: { type: 'danger', text: '点开' },
@@ -1314,581 +1149,160 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.runtime-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
+.runtime-page { display: flex; flex-direction: column; gap: 16px; }
 
-.page-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px 20px;
-}
+/* ---------- 页头 ---------- */
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.page-head__main { min-width: 240px; flex: 1; }
+.page-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; color: var(--el-text-color-primary); }
+.page-desc { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--el-text-color-secondary); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.toolbar__auto { display: inline-flex; align-items: center; gap: 8px; }
+.toolbar-label { font-size: 13px; color: var(--el-text-color-regular); }
+.toolbar-hint { font-size: 12px; color: var(--el-text-color-placeholder); }
+.refresh-state { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.refresh-loading { color: var(--el-color-primary); }
+.page-alert { margin: 0; }
+.alert-body { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; width: 100%; }
 
-.page-head__main {
-  min-width: 240px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.page-desc {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--el-text-color-secondary);
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-}
-
-.toolbar__auto {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.toolbar-label {
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-}
-
-.toolbar-hint {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-}
-
-.refresh-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.refresh-loading {
-  color: var(--el-color-primary);
-}
-
-.page-alert {
-  margin: 0;
-}
-
-.alert-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  width: 100%;
-}
-
-.runtime-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 1200px) {
-  .runtime-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.runtime-card {
-  border-radius: 10px;
-}
-
-.runtime-card :deep(.el-card__header) {
-  padding: 12px 16px;
-}
-
-.runtime-card :deep(.el-card__body) {
-  padding: 16px;
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.card-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.card-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-}
-
-.card-role {
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--el-text-color-regular);
-  background: var(--el-fill-color-light);
-  border-left: 3px solid var(--el-color-primary-light-5);
-  border-radius: 4px;
-}
-
-.card-role__label {
-  display: inline-block;
-  margin-right: 6px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.card-alert {
-  margin-bottom: 12px;
-}
-
-.runtime-desc :deep(.el-descriptions__label) {
-  color: var(--el-text-color-secondary);
-  font-weight: 400;
-}
-
-.runtime-desc :deep(.el-descriptions__content) {
-  word-break: break-word;
-}
-
-.guard-note {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.path-text {
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.last-line {
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: var(--el-text-color-regular);
-}
-
-.action-item + .action-item {
-  margin-top: 4px;
-}
-
-.result-ok {
-  color: var(--el-color-success);
-  font-weight: 600;
-}
-
-.result-running {
-  color: var(--el-color-primary);
-  font-weight: 600;
-}
-
-.result-muted {
-  color: var(--el-text-color-secondary);
-}
-
-.result-error {
-  color: var(--el-color-danger);
-  font-weight: 600;
-}
-
-.card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.card-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-.action-hint {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--el-text-color-placeholder);
-}
-
-.log-section {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
-.log-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.log-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.log-sub {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-}
-
-.log-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.log-tab {
-  padding: 4px 10px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  background: var(--el-fill-color-blank);
-  color: var(--el-text-color-regular);
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
-}
-
-.log-tab:hover {
-  color: var(--el-color-primary);
-  border-color: var(--el-color-primary-light-5);
-}
-
-.log-tab.active {
-  color: var(--el-color-primary);
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  font-weight: 600;
-}
-
-.log-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.log-meta .mono {
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  color: var(--el-text-color-regular);
-}
-
-.log-box {
-  box-sizing: border-box;
-  height: 260px;
-  max-height: 260px;
-  overflow: auto;
-  padding: 10px 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-}
-
-.log-pre {
-  margin: 0;
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.log-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  font-size: 13px;
-  color: var(--el-text-color-placeholder);
-}
-
-@media (max-width: 768px) {
-  .log-box {
-    height: 220px;
-    max-height: 220px;
-  }
-}
-
-/* ------------------------------ 队列 / 任务 / 服务 ------------------------------ */
-.section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  margin-top: 4px;
-}
-.section-title-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
-  min-width: 200px;
-}
-.section-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.section-sub {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.queue-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-@media (max-width: 1200px) {
-  .queue-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .stat-grid--6 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-.queue-card {
-  min-width: 0;
-  border-radius: 10px;
-}
-.queue-card--wide {
-  grid-column: 1 / -1;
-}
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.stat-grid--6 {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-.stat-grid--4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/* ---------- 顶部总览 ---------- */
+.kpi-card { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 12px; padding: 14px 4px; }
+.kpi-item { display: flex; flex-direction: column; gap: 5px; padding: 0 16px; border-left: 1px solid var(--el-border-color-lighter); min-width: 0; }
+.kpi-item:first-child { border-left: none; }
+.kpi-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; }
+.kpi-value { display: flex; align-items: center; gap: 6px; min-height: 26px; font-size: 20px; font-weight: 600; line-height: 1.3; color: var(--el-text-color-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi-value--tag { padding: 2px 0; }
+.kpi-value em { font-style: normal; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.kpi-sub { font-size: 12px; line-height: 1.4; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1400px) {
+  .kpi-card { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }
+  .kpi-item:nth-child(4) { border-left: none; }
 }
 @media (max-width: 768px) {
-  .stat-grid,
-  .stat-grid--6 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-item:nth-child(4) { border-left: 1px solid var(--el-border-color-lighter); }
+  .kpi-item:nth-child(odd) { border-left: none; }
 }
-.stat-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
+
+/* ---------- 卡片与网格 ---------- */
+.runtime-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+@media (max-width: 1200px) { .runtime-grid { grid-template-columns: minmax(0, 1fr); } }
+.runtime-card { border-radius: 12px; border-color: var(--el-border-color-lighter); display: flex; flex-direction: column; min-width: 0; }
+.runtime-card :deep(.el-card__header) { padding: 12px 16px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.runtime-card :deep(.el-card__body) { padding: 14px 16px 16px; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; }
+.card-head__right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); white-space: nowrap; }
+.card-icon { font-size: 16px; color: var(--el-color-primary); }
+.card-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.card-role { margin: 0 0 12px; font-size: 12.5px; line-height: 1.6; color: var(--el-text-color-secondary); }
+.card-role__label { margin-right: 6px; color: var(--el-text-color-regular); font-weight: 600; }
+.card-alert { margin-bottom: 10px; }
+.runtime-desc { margin-bottom: 4px; }
+.runtime-desc :deep(.el-descriptions__label) { color: var(--el-text-color-secondary); font-weight: 400; }
+.runtime-desc :deep(.el-descriptions__content) { word-break: break-word; }
+.card-actions { margin-top: auto; padding-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.card-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.action-item + .action-item { margin-top: 3px; }
+.action-hint { font-size: 12px; line-height: 1.5; color: var(--el-text-color-placeholder); }
+.guard-note { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+
+/* ---------- 通用文本 / 状态色 ---------- */
+.mono { font-family: Consolas, Monaco, 'Courier New', monospace; font-size: 12px; }
+.path-text { font-family: Consolas, Monaco, 'Courier New', monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.result-ok { color: var(--el-color-success); font-weight: 600; }
+.result-running { color: var(--el-color-primary); font-weight: 600; }
+.result-muted { color: var(--el-text-color-secondary); }
+.result-error { color: var(--el-color-danger); font-weight: 600; }
+
+/* ---------- 队列页签 ---------- */
+.queue-card :deep(.el-card__body) { padding-top: 6px; }
+.queue-tabs :deep(.el-tabs__header) { margin-bottom: 14px; }
+.queue-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: var(--el-border-color-lighter); }
+.queue-tabs :deep(.el-tabs__item) { height: 38px; line-height: 38px; font-size: 13px; }
+.queue-tab-label { vertical-align: middle; }
+.queue-tab-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; background: var(--el-fill-color); color: var(--el-text-color-regular); vertical-align: middle; }
+
+/* ---------- 统计格 ---------- */
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.stat-grid--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.stat-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .stat-grid, .stat-grid--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.stat-value {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-  font-variant-numeric: tabular-nums;
-  word-break: break-word;
-}
-.stat-value em {
-  font-style: normal;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--el-text-color-secondary);
-}
-.stat-value--sm {
-  font-size: 13px;
-  font-weight: 500;
-}
-.stat-warn {
-  color: var(--el-color-warning);
-}
-.queue-sub-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 12px 0 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.queue-sub-hint {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--el-text-color-placeholder);
-}
-.mono {
-  font-family: Consolas, Monaco, 'Courier New', monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
-.queue-sub-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.current-box,
-.drain-box {
-  margin: 4px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
-}
-.drain-box {
-  background: var(--el-fill-color-light);
-}
-.current-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.current-elapsed {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.current-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-}
-.current-hint {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-}
-.current-sep {
-  color: var(--el-text-color-placeholder);
-}
-.current-idle {
-  font-size: 12.5px;
-  color: var(--el-text-color-secondary);
-}
-.kv-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px 10px;
-  margin-bottom: 8px;
-}
-@media (max-width: 768px) {
-  .kv-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.kv {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.kv-label {
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary);
-}
-.kv-value {
-  font-size: 13px;
-  color: var(--el-text-color-primary);
-  font-variant-numeric: tabular-nums;
-}
-.drain-now {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-}
-.drain-last {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
-  word-break: break-word;
-}
-.card-hint {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-}
-.task-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.task-name {
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-.task-desc {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--el-text-color-secondary);
-}
-.data-desc {
-  margin-top: 4px;
-}
-.service-link {
-  color: var(--el-color-primary);
-  text-decoration: none;
-  word-break: break-all;
-}
-.service-link:hover {
-  text-decoration: underline;
-}
-.service-foot {
-  margin-top: 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
-}
+.stat-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--el-fill-color-lighter); }
+.stat-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-value { font-size: 18px; font-weight: 600; line-height: 1.4; color: var(--el-text-color-primary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-value em { font-style: normal; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.stat-value--sm { font-size: 13px; font-weight: 500; }
+.stat-warn { color: var(--el-color-warning); }
+
+/* ---------- 当前任务 / 排空 ---------- */
+.queue-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 12px; margin-bottom: 4px; }
+@media (max-width: 1100px) { .queue-cols { grid-template-columns: minmax(0, 1fr); } }
+.current-box, .drain-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border-radius: 8px; background: var(--el-fill-color-lighter); }
+.current-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.queue-sub-title { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.current-elapsed { font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.current-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.current-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.current-idle { font-size: 12.5px; color: var(--el-text-color-secondary); padding: 2px 0; }
+.kv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 768px) { .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kv { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kv-label { font-size: 11.5px; color: var(--el-text-color-secondary); }
+.kv-value { font-size: 12.5px; color: var(--el-text-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drain-now { font-size: 12.5px; line-height: 1.5; color: var(--el-text-color-regular); }
+.drain-last { font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
+
+/* ---------- 小节标题 ---------- */
+.queue-sub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 8px; }
+.queue-sub-head > span:first-child { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.queue-sub-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+
+/* ---------- 帖子（封面 + 标题） ---------- */
+.post-cell { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 0; }
+.post-cover { width: 36px; height: 48px; flex: 0 0 36px; display: block; border-radius: 6px; overflow: hidden; background: var(--el-fill-color-dark); }
+.post-cover :deep(img) { width: 100%; height: 100%; display: block; object-fit: cover; }
+.post-cover--empty, .post-cover__empty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 10px; color: var(--el-text-color-placeholder); background: var(--el-fill-color-dark); }
+.post-cell--current { flex: 1; min-width: 0; }
+.post-cell--current .post-cover { width: 44px; height: 58px; flex-basis: 44px; }
+.post-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.post-title { font-size: 12.5px; line-height: 1.45; color: var(--el-text-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-sub { font-size: 11.5px; color: var(--el-text-color-secondary); }
+
+/* ---------- 表格 ---------- */
+.runtime-page :deep(.el-table) { --el-table-header-bg-color: var(--el-fill-color-lighter); }
+.runtime-page :deep(.el-table th.el-table__cell) { font-size: 12px; font-weight: 500; color: var(--el-text-color-secondary); }
+.runtime-page :deep(.el-table .cell) { line-height: 1.45; }
+.task-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.task-name { font-size: 13px; color: var(--el-text-color-primary); }
+.task-desc { font-size: 11.5px; line-height: 1.4; color: var(--el-text-color-secondary); }
+
+/* ---------- 服务器 / 数据 ---------- */
+.db-block { margin-top: 4px; }
+.db-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+.db-meta b { margin-left: 6px; font-weight: 500; color: var(--el-text-color-regular); font-variant-numeric: tabular-nums; }
+.service-link { color: var(--el-color-primary); text-decoration: none; }
+.service-link:hover { text-decoration: underline; }
+.service-foot { margin-top: 10px; font-size: 12px; color: var(--el-text-color-secondary); }
+
+/* ---------- 运行日志 ---------- */
+.logs-card :deep(.el-card__body) { padding-top: 12px; }
+.log-actions { display: flex; align-items: center; gap: 10px; }
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--el-fill-color); }
+.seg-btn { border: none; background: transparent; padding: 4px 10px; border-radius: 6px; font-size: 12px; line-height: 1.4; color: var(--el-text-color-secondary); cursor: pointer; }
+.seg-btn.active { background: var(--el-bg-color); color: var(--el-text-color-primary); font-weight: 600; }
+.log-preview { font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+.log-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.log-title { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.log-sub { font-size: 12px; color: var(--el-text-color-placeholder); }
+.log-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.log-tab { padding: 4px 10px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-fill-color-blank); color: var(--el-text-color-regular); font-family: Consolas, Monaco, 'Courier New', monospace; font-size: 12px; line-height: 1.5; cursor: pointer; transition: color 0.15s, border-color 0.15s, background-color 0.15s; }
+.log-tab:hover { color: var(--el-color-primary); border-color: var(--el-color-primary-light-5); }
+.log-tab.active { color: var(--el-color-primary); border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); font-weight: 600; }
+.log-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+.log-box { height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-light); }
+.log-pre { margin: 0; font-family: Consolas, Monaco, 'Courier New', monospace; font-size: 12px; line-height: 1.55; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
+.log-empty { font-size: 12px; color: var(--el-text-color-placeholder); }
 </style>
