@@ -279,6 +279,20 @@
             <div class="stat-item"><span class="stat-label">最近结果</span><span class="stat-value stat-value--sm" :class="resignLastClass">{{ resignLastText }}</span></div>
           </div>
           <div class="scope-tip">{{ resignScopeText }}</div>
+          <div v-if="warmInfo" class="drain-box warm-box">
+            <div class="queue-sub-head warm-head">
+              <span class="warm-title-line"><span class="queue-sub-title">空闲预热重签</span><el-tag :type="warmInfo.tag.type" size="small" effect="light">{{ warmInfo.tag.text }}</el-tag></span>
+              <span class="queue-sub-hint">{{ warmInfo.intervalText }}一轮 · 由 Java 后端定时执行</span>
+            </div>
+            <div class="warm-desc">{{ warmInfo.desc }}</div>
+            <div class="kv-grid">
+              <div class="kv"><span class="kv-label">累计轮次</span><span class="kv-value">{{ warmInfo.rounds }} 轮 · {{ warmInfo.stateText }}</span></div>
+              <div class="kv"><span class="kv-label">累计 新签 / 缓存命中 / 失败</span><span class="kv-value">{{ warmInfo.fresh }} / {{ warmInfo.cached }} / {{ warmInfo.failed }}</span></div>
+              <div class="kv"><span class="kv-label">最近一轮</span><span class="kv-value" :title="warmInfo.lastTitle">{{ warmInfo.lastAtText }}</span></div>
+              <div class="kv"><span class="kv-label">失败退避中</span><span class="kv-value">{{ warmInfo.backoff }} 条</span></div>
+            </div>
+            <div class="drain-last">{{ warmInfo.lastText }}</div>
+          </div>
           <div class="queue-sub-head"><span>正在处理的请求</span><span class="queue-sub-hint">{{ resignInflight.length }} 条</span></div>
           <el-table :data="resignInflight" size="small" max-height="240" empty-text="当前没有正在处理的重签请求">
             <el-table-column label="帖子" min-width="300">
@@ -846,6 +860,45 @@ function resignTarget(row) {
   if (row.id !== null && row.id !== undefined && row.id !== '') return '#' + row.id
   return '…' + (row.urlTail || '')
 }
+function intervalText(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  if (n >= 60000 && n % 60000 === 0) return Math.round(n / 60000) + ' 分钟'
+  return formatDurationSec(n)
+}
+/* 空闲预热重签：Java WebResignService 定时把热门 / 最新视频的播放地址提前签好，用户点播时直接命中缓存 */
+const warmInfo = computed(() => {
+  const w = resignQ.value && resignQ.value.warm
+  if (!w) return null
+  const enabled = w.enabled !== false
+  const running = !!w.running
+  const rounds = Number(w.rounds) || 0
+  const tag = !enabled ? { type: 'info', text: '未启用' } : running ? { type: 'warning', text: '预热中' } : rounds > 0 ? { type: 'success', text: '待命' } : { type: 'info', text: '首轮未开始' }
+  const batchMax = Number(w.batchMax) || 0
+  const favLimit = Number(w.favLimit) || 0
+  const seenLimit = Number(w.seenLimit) || 0
+  const l = w.lastRun || null
+  let lastText = enabled ? '尚未执行（后端启动约 2 分钟后开始首轮，之后按固定间隔循环）' : '预热已关闭（qtools.resign.warm.enabled=false）'
+  if (l) {
+    lastText = '最近一轮：候选 ' + (l.selected ?? 0) + ' · 执行 ' + (l.executed ?? 0) + ' · 新签 ' + (l.fresh ?? 0) + ' · 缓存命中 ' + (l.cached ?? 0) + ' · 失败 ' + (l.failed ?? 0) + ' · 耗时 ' + formatDurationSec(l.ms)
+    if (l.aborted) lastText += ' · ' + l.aborted
+    if (l.error) lastText += ' · ' + l.error
+  }
+  return {
+    enabled, running, rounds, tag,
+    intervalText: intervalText(w.intervalMs),
+    batchMax, favLimit, seenLimit,
+    fresh: Number(w.fresh) || 0,
+    cached: Number(w.cached) || 0,
+    failed: Number(w.failed) || 0,
+    backoff: Number(w.backoff) || 0,
+    stateText: !enabled ? '已关闭' : running ? '正在预热…' : '等待下一轮',
+    lastAtText: l ? formatDateTime(l.endedAt || l.startedAt) : '—',
+    lastTitle: l ? formatDateTime(l.startedAt) + ' ~ ' + formatDateTime(l.endedAt) : '',
+    lastText,
+    desc: '收藏按收藏时间倒序取最新 ' + favLimit + ' 条，置顶与精选全部，最近播放按最近看过时间倒序取 ' + seenLimit + ' 条，剩余名额全部给最新入库；每轮最多 ' + batchMax + ' 条，缓存仍有效直接命中跳过，失败按帖退避（30 分钟，连续 3 次停 12 小时），与用户触发的重签记录互不干扰。'
+  }
+})
 
 /* 详情队列 */
 const detailQ = computed(() => queues.value.detail || {})
@@ -1316,6 +1369,11 @@ onBeforeUnmount(() => {
 .kv-value { font-size: 12.5px; color: var(--el-text-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drain-now { font-size: 12.5px; line-height: 1.5; color: var(--el-text-color-regular); }
 .drain-last { font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
+.warm-box { margin-bottom: 2px; }
+.drain-box .warm-head { margin: 0; align-items: center; }
+.warm-title-line { display: inline-flex; align-items: center; gap: 8px; }
+.warm-title-line .queue-sub-title { font-size: 13px; font-weight: 600; }
+.warm-desc { font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 
 /* ---------- 小节标题 ---------- */
 .queue-sub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 8px; }
