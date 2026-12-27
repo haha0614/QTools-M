@@ -169,6 +169,7 @@
             <div class="stat-item"><span class="stat-label">优先级分布</span><span class="stat-value stat-value--sm">{{ detailPriorityText }}</span></div>
           </div>
           <div class="scope-tip">「队列」只统计页面点开 / 刷到触发的预取请求（上限 {{ detailQ.maxQueue ?? 200 }} 条），等待表与「当前任务」也只反映这些；数据库里 {{ formatCount(db.pendingDetail) }} 条待抓不在这里，由右侧「后台排空」按游标逐批处理（每批 {{ drain.batch ?? 24 }} 条，结果见下方「最近完成记录」的排空批次行）。</div>
+          <div v-if="backfillInfo" class="scope-tip scope-tip--backfill">图文顺序回填（带图旧帖按源站顺序重抓）：已完成 {{ formatCount(backfillInfo.done) }} / {{ formatCount(backfillInfo.total) }} · 剩余 {{ formatCount(backfillInfo.remaining) }} · 失败 {{ backfillInfo.failed }} · 队列中 {{ backfillInfo.queued }}<template v-if="backfillInfo.finished"> · 已全部完成</template><template v-else-if="backfillInfo.waiting"> · 排队回填任务在后台排空清完待抓后自动继续（每轮 4 条，点开 / 翻页优先）</template></div>
           <div class="queue-cols">
             <div class="current-box">
               <div class="current-head">
@@ -809,6 +810,7 @@ const onlineServices = computed(() => serviceRows.value.filter((item) => item &&
 const PRIORITY_LABELS = {
   open: { type: 'danger', text: '点开' },
   view: { type: 'primary', text: '预取' },
+  backfill: { type: 'warning', text: '回填' },
   bg: { type: 'info', text: '后台' }
 }
 function priorityTag(p) {
@@ -906,7 +908,24 @@ const detailItems = computed(() => (Array.isArray(detailQ.value.items) ? detailQ
 const detailCounts = computed(() => detailQ.value.counts || {})
 const detailPriorityText = computed(() => {
   const c = detailCounts.value
-  return '点开 ' + (c.open || 0) + ' · 预取 ' + (c.view || 0) + ' · 后台 ' + (c.bg || 0)
+  return '点开 ' + (c.open || 0) + ' · 预取 ' + (c.view || 0) + ' · 回填 ' + (c.backfill || 0) + ' · 后台 ' + (c.bg || 0)
+})
+const backfillInfo = computed(() => {
+  const b = detailQ.value.backfill || null
+  if (!b || !Number(b.total)) return null
+  const total = Number(b.total) || 0
+  const done = Number(b.done) || 0
+  const remaining = Number(b.remaining) || 0
+  const failed = Array.isArray(b.failed) ? b.failed.length : (Number(b.failed) || 0)
+  return {
+    total,
+    done,
+    remaining,
+    failed,
+    queued: Number(detailCounts.value.backfill) || 0,
+    finished: remaining === 0 || !!b.finishedAt,
+    waiting: (Number(db.value.pendingDetail) || 0) > 0
+  }
 })
 const drain = computed(() => detailQ.value.drain || {})
 const detailRecent = computed(() => {
@@ -1336,6 +1355,7 @@ onBeforeUnmount(() => {
 .queue-tab-label { vertical-align: middle; }
 .queue-tab-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; background: var(--el-fill-color); color: var(--el-text-color-regular); vertical-align: middle; }
 .scope-tip { margin: -4px 0 12px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
+.scope-tip--backfill { color: var(--el-color-warning); }
 
 /* ---------- 统计格 ---------- */
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
