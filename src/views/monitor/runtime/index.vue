@@ -151,7 +151,7 @@
             <span>队列与进度</span>
           </div>
           <div class="card-head__right">
-            <span class="card-hint">来自 sidecar /status 实时快照，每 10 秒刷新</span>
+            <span class="card-hint">重签来自 Java 后端实时遥测，详情 / 下载来自 sidecar /status，每 10 秒刷新</span>
             <el-tag v-if="sidecarStatus && sidecarStatus.ok" type="success" effect="plain" size="small">sidecar 在线</el-tag>
             <el-tag v-else type="info" effect="plain" size="small">sidecar 离线</el-tag>
           </div>
@@ -271,12 +271,14 @@
 
         <el-tab-pane name="resign">
           <template #label><span class="queue-tab-label">重签队列</span><span v-if="(resignQ.pending || 0) > 0" class="queue-tab-count">{{ resignQ.pending }}</span></template>
-          <div class="stat-grid">
-            <div class="stat-item"><span class="stat-label">处理中 / 排队</span><span class="stat-value">{{ resignQ.pending ?? 0 }}</span></div>
+          <div class="stat-grid stat-grid--5">
+            <div class="stat-item"><span class="stat-label">处理中 / 排队</span><span class="stat-value">{{ resignQ.pending ?? resignInflight.length }}</span></div>
+            <div class="stat-item"><span class="stat-label">本次成功 / 失败</span><span class="stat-value">{{ resignDoneText }}</span></div>
             <div class="stat-item"><span class="stat-label">签名缓存</span><span class="stat-value">{{ resignQ.cacheSize ?? '—' }}<em v-if="resignQ.cacheMax"> / {{ resignQ.cacheMax }}</em></span></div>
             <div class="stat-item"><span class="stat-label">最近耗时</span><span class="stat-value">{{ resignLast && resignLast.ms !== null && resignLast.ms !== undefined ? resignLast.ms + ' ms' : '—' }}</span></div>
             <div class="stat-item"><span class="stat-label">最近结果</span><span class="stat-value stat-value--sm" :class="resignLastClass">{{ resignLastText }}</span></div>
           </div>
+          <div class="scope-tip">{{ resignScopeText }}</div>
           <div class="queue-sub-head"><span>正在处理的请求</span><span class="queue-sub-hint">{{ resignInflight.length }} 条</span></div>
           <el-table :data="resignInflight" size="small" max-height="240" empty-text="当前没有正在处理的重签请求">
             <el-table-column label="帖子" min-width="300">
@@ -292,11 +294,11 @@
                 <span v-else class="mono">{{ resignTarget(row) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="播放地址尾部" min-width="160"><template #default="{ row }"><span class="mono" :title="row.urlTail">{{ row.urlTail || '—' }}</span></template></el-table-column>
+            <el-table-column label="分段 / 地址尾部" min-width="160"><template #default="{ row }"><span class="mono" :title="row.urlTail">{{ row.index !== null && row.index !== undefined ? '第 ' + row.index + ' 段' : (row.urlTail || '—') }}</span></template></el-table-column>
             <el-table-column label="已等待" width="90"><template #default="{ row }">{{ formatElapsed(row.waitMs) }}</template></el-table-column>
           </el-table>
           <div class="queue-sub-head"><span>最近完成记录</span><span class="queue-sub-hint">最多 12 条</span></div>
-          <el-table :data="resignRecent" size="small" max-height="280" empty-text="本次 sidecar 启动后暂无重签记录">
+          <el-table :data="resignRecent" size="small" max-height="280" :empty-text="resignEmptyText">
             <el-table-column label="时间" width="150"><template #default="{ row }">{{ formatDateTime(row.at) }}</template></el-table-column>
             <el-table-column label="帖子" min-width="280">
               <template #default="{ row }">
@@ -799,11 +801,31 @@ function priorityTag(p) {
   return PRIORITY_LABELS[p] || { type: 'info', text: p || '—' }
 }
 
-/* 重签队列 */
-const resignQ = computed(() => queues.value.resign || {})
+/* 重签队列：以 Java 后端 WebResignService 的遥测为准（重签由它执行，sidecar 只在纯 HTTP 失败时兜底）；老后端没有该字段时退回 sidecar /status */
+const resignJava = computed(() => (overview.value && overview.value.resign) || null)
+const resignFromJava = computed(() => Boolean(resignJava.value))
+const resignQ = computed(() => {
+  const j = resignJava.value
+  if (j) {
+    const inflight = Array.isArray(j.inflight) ? j.inflight : []
+    return { ...j, pending: Number(j.pending) || inflight.length }
+  }
+  return queues.value.resign || {}
+})
+const resignScopeText = computed(() => (resignFromJava.value
+  ? '重签由 Java 后端 WebResignService 执行（签名缓存有效期跟随 auth_key）；这里记录每次重签请求，包含缓存命中；8765 sidecar 只在纯 HTTP 失败时兜底。'
+  : '重签由 8765 sidecar 执行；这里记录每次 /resign 请求，包含缓存命中。'))
+const resignEmptyText = computed(() => (resignFromJava.value
+  ? '本次后端启动后暂无重签记录（播放地址失效时会自动重签）'
+  : '本次 sidecar 启动后暂无重签记录'))
 const resignInflight = computed(() => (Array.isArray(resignQ.value.inflight) ? resignQ.value.inflight : []))
 const resignRecent = computed(() => (Array.isArray(resignQ.value.recent) ? resignQ.value.recent : []))
 const resignLast = computed(() => resignQ.value.last || null)
+const resignDoneText = computed(() => {
+  const q = resignQ.value
+  if (q.done === undefined || q.done === null) return '—'
+  return formatCount(q.done) + ' / ' + formatCount(q.failed ?? 0)
+})
 const resignLastText = computed(() => {
   const l = resignLast.value
   if (!l) return '—'
@@ -1265,9 +1287,10 @@ onBeforeUnmount(() => {
 /* ---------- 统计格 ---------- */
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 .stat-grid--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.stat-grid--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 900px) {
-  .stat-grid, .stat-grid--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-grid, .stat-grid--6, .stat-grid--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .stat-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--el-fill-color-lighter); }
 .stat-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
