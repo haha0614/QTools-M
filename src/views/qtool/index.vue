@@ -152,6 +152,14 @@
           </el-tag>
         </template>
       </el-table-column>
+      <!-- 2027-01-01 工具可见权限：三档（公开 / 登录可见 / 指定用户），默认公开 -->
+      <el-table-column label="可见范围" align="center" prop="visibility" width="110">
+        <template #default="scope">
+          <el-tag :type="visibilityTagType(scope.row.visibility)" size="small" effect="plain">
+            {{ visibilityLabel(scope.row.visibility) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <!-- P6.118：原来没给宽度也没固定，列宽总和超出容器时这一列被挤压，
            右侧"详情/修改/删除"只露出半截（实测 body 1055 > wrapper 1040） -->
       <el-table-column label="操作" align="center" width="230" fixed="right" class-name="small-padding fixed-width">
@@ -233,6 +241,25 @@
               </el-radio-group>
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-form-item label="可见范围" prop="visibility">
+              <!-- 2027-01-01 工具可见权限：0 公开（含未登录）/ 1 登录可见 / 2 指定用户（白名单，站长豁免） -->
+              <el-radio-group v-model="form.visibility">
+                <el-radio v-for="v in VISIBILITY_OPTIONS" :key="v.value" :value="v.value">{{ v.label }}</el-radio>
+              </el-radio-group>
+              <div v-if="form.visibility === '2'" class="visibility-hint">
+                <span>只有站长与白名单里的账号能看到；保存后点右侧按钮选人。</span>
+                <el-button
+                  v-if="form.id != null"
+                  link
+                  type="primary"
+                  icon="User"
+                  data-testid="open-grant-btn"
+                  @click="openGrantDialog(form)"
+                >授权用户</el-button>
+              </div>
+            </el-form-item>
+          </el-col>
         </el-row>
       </el-form>
       <template #footer>
@@ -242,11 +269,92 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- 可见白名单（按工具选人，2027-01-01 工具可见权限） -->
+    <el-dialog
+      v-model="grantOpen"
+      :title="'授权用户 · ' + (grantTool.toolName || '')"
+      width="680px"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="grant-toolbar">
+        <el-input
+          v-model="grantKeyword"
+          placeholder="搜索用户名 / 昵称"
+          clearable
+          style="width: 220px"
+          data-testid="grant-search"
+        />
+        <div class="grant-expire">
+          <span class="grant-expire-label">到期时间</span>
+          <el-date-picker
+            v-model="grantExpireAt"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="不填 = 永久有效"
+            clearable
+            style="width: 200px"
+          />
+        </div>
+      </div>
+      <div class="grant-tip">
+        勾选后保存 = 全量覆盖该工具的白名单；当前生效 {{ grantActiveCount }} 人，已过期 {{ grantExpiredCount }} 人（已过期的不勾选，保存后清除）。
+      </div>
+      <el-table
+        v-loading="grantLoading"
+        :data="filteredGrantCandidates"
+        max-height="360"
+        size="small"
+        :tooltip-options="{ appendTo: 'body' }"
+      >
+        <el-table-column width="44" align="center">
+          <template #header>
+            <el-checkbox
+              :model-value="allGrantVisibleChecked"
+              :indeterminate="grantVisibleIndeterminate"
+              @change="toggleAllGrantVisible"
+            />
+          </template>
+          <template #default="scope">
+            <el-checkbox
+              :model-value="grantSelectedIds.includes(scope.row.id)"
+              @change="(v) => toggleGrantUser(scope.row.id, v)"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="ID" prop="id" width="56" align="center" />
+        <el-table-column label="用户名" prop="username" min-width="110" show-overflow-tooltip />
+        <el-table-column label="昵称" prop="nickname" min-width="110" show-overflow-tooltip />
+        <el-table-column label="角色" width="90" align="center">
+          <template #default="scope">
+            <el-tag :type="scope.row.role === 'owner' ? 'warning' : 'info'" size="small" effect="plain">
+              {{ scope.row.role === 'owner' ? '站长' : '普通用户' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100" align="center">
+          <template #default="scope">
+            <el-tag v-if="scope.row.banned" type="danger" size="small">已封禁</el-tag>
+            <el-tag v-else :type="scope.row.status === 'approved' ? 'success' : 'info'" size="small">
+              {{ scope.row.status === 'approved' ? '正常' : scope.row.status === 'pending' ? '待审核' : '未通过' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="primary" :loading="grantSaving" data-testid="grant-save" @click="submitGrant">保存授权</el-button>
+          <el-button @click="grantOpen = false">取 消</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="Info">
 import { listInfo, getInfo, delInfo, addInfo, updateInfo } from "@/api/qtool/info"
+import { listToolGrants, saveToolGrants, listGrantUsers } from "@/api/qtool/grant"
 import InfoViewDrawer from "./view"
 import { resolveToolUrl } from "@/utils/qtool"
 import * as ElementPlusIcons from "@element-plus/icons-vue"
@@ -296,6 +404,22 @@ const CATEGORY_OPTIONS = [
 function categoryLabel(value) {
   const hit = CATEGORY_OPTIONS.find(c => c.value === value)
   return hit ? hit.label : value
+}
+
+/* 2027-01-01 工具可见权限：可见范围三档（与后端 ToolAccessService 口径一致） */
+const VISIBILITY_OPTIONS = [
+  { value: '0', label: '公开' },
+  { value: '1', label: '登录可见' },
+  { value: '2', label: '指定用户' }
+]
+function visibilityLabel(value) {
+  const hit = VISIBILITY_OPTIONS.find(v => v.value === value)
+  return hit ? hit.label : '公开'
+}
+function visibilityTagType(value) {
+  if (value === '1') return 'primary'
+  if (value === '2') return 'warning'
+  return 'success'
 }
 
 const data = reactive({
@@ -350,6 +474,8 @@ function reset() {
     sort: null,
     // 新建默认「正常」，否则 status 为 null 时前台列表接口（where status='0'）查不到新工具
     status: '0',
+    // 新建默认「公开」，与 DB 默认值一致（存量工具全部公开，零回归）
+    visibility: '0',
     createTime: null,
     updateTime: null
   }
@@ -439,6 +565,106 @@ function handleExport() {
   }, `info_${new Date().getTime()}.xlsx`)
 }
 
+/* ------------------------------------------------ 2027-01-01 工具可见白名单（按工具选人） */
+const grantOpen = ref(false)
+const grantTool = ref({})
+const grantLoading = ref(false)
+const grantSaving = ref(false)
+const grantKeyword = ref('')
+const grantCandidates = ref([])
+const grantSelectedIds = ref([])
+const grantExpireAt = ref(null)
+const grantActiveCount = ref(0)
+const grantExpiredCount = ref(0)
+
+/* 搜索在前端过滤（候选用户最多 500 个，一次拉全）：避免「先搜一个人再保存」把搜索外已勾的人静默清掉 */
+const filteredGrantCandidates = computed(() => {
+  const kw = grantKeyword.value.trim().toLowerCase()
+  if (!kw) return grantCandidates.value
+  return grantCandidates.value.filter(u =>
+    String(u.username || '').toLowerCase().includes(kw) || String(u.nickname || '').toLowerCase().includes(kw)
+  )
+})
+const allGrantVisibleChecked = computed(() => {
+  const list = filteredGrantCandidates.value
+  return list.length > 0 && list.every(u => grantSelectedIds.value.includes(u.id))
+})
+const grantVisibleIndeterminate = computed(() => {
+  const list = filteredGrantCandidates.value
+  const checked = list.filter(u => grantSelectedIds.value.includes(u.id)).length
+  return checked > 0 && checked < list.length
+})
+
+/** 打开授权弹窗：拉候选用户 + 该工具当前白名单，预勾选「生效中」的人并回显统一到期时间 */
+async function openGrantDialog(tool) {
+  if (!tool || tool.id == null) return
+  grantTool.value = { id: tool.id, toolName: tool.toolName }
+  grantKeyword.value = ''
+  grantCandidates.value = []
+  grantSelectedIds.value = []
+  grantExpireAt.value = null
+  grantActiveCount.value = 0
+  grantExpiredCount.value = 0
+  grantOpen.value = true
+  grantLoading.value = true
+  try {
+    const [usersRes, grantsRes] = await Promise.all([
+      listGrantUsers(),
+      listToolGrants(tool.id)
+    ])
+    const users = Array.isArray(usersRes.data) ? usersRes.data : []
+    const grants = Array.isArray(grantsRes.data) ? grantsRes.data : []
+    const active = grants.filter(g => !g.expired)
+    grantCandidates.value = users
+    grantSelectedIds.value = active.map(g => g.userId)
+    grantActiveCount.value = active.length
+    grantExpiredCount.value = grants.length - active.length
+    // 原有生效授权全部同一非空到期时间 → 回显；否则留空按永久处理
+    const expires = new Set(active.map(g => g.expireAt || ''))
+    grantExpireAt.value = active.length > 0 && expires.size === 1 ? (active[0].expireAt || null) : null
+  } catch (e) {
+    proxy.$modal.msgError('加载授权名单失败：' + ((e && e.message) || '请求失败'))
+  } finally {
+    grantLoading.value = false
+  }
+}
+
+function toggleGrantUser(userId, checked) {
+  if (checked) {
+    if (!grantSelectedIds.value.includes(userId)) grantSelectedIds.value = [...grantSelectedIds.value, userId]
+  } else {
+    grantSelectedIds.value = grantSelectedIds.value.filter(id => id !== userId)
+  }
+}
+
+function toggleAllGrantVisible(checked) {
+  const ids = filteredGrantCandidates.value.map(u => u.id)
+  if (checked) {
+    grantSelectedIds.value = Array.from(new Set([...grantSelectedIds.value, ...ids]))
+  } else {
+    grantSelectedIds.value = grantSelectedIds.value.filter(id => !ids.includes(id))
+  }
+}
+
+async function submitGrant() {
+  if (!grantTool.value.id) return
+  grantSaving.value = true
+  try {
+    const res = await saveToolGrants({
+      toolId: grantTool.value.id,
+      userIds: grantSelectedIds.value,
+      expireAt: grantExpireAt.value || null
+    })
+    const saved = res && res.data != null ? res.data : grantSelectedIds.value.length
+    proxy.$modal.msgSuccess('保存成功，当前授权 ' + saved + ' 人')
+    grantOpen.value = false
+  } catch (e) {
+    proxy.$modal.msgError('保存失败：' + ((e && e.message) || '请求失败'))
+  } finally {
+    grantSaving.value = false
+  }
+}
+
 getList()
 </script>
 
@@ -464,5 +690,42 @@ getList()
 /* 访问次数为 0 时弱化显示 */
 .visit-zero {
   color: var(--el-text-color-placeholder);
+}
+/* 可见范围=指定用户时的提示行（文案 + 授权用户按钮） */
+.visibility-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+/* 授权弹窗：搜索框 + 到期时间同一行；提示条弱化 */
+.grant-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.grant-expire {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.grant-expire-label {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
+}
+.grant-tip {
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 </style>

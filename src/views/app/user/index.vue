@@ -233,6 +233,7 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="edit" :data-testid="'edit-' + row.username">编辑资料</el-dropdown-item>
                   <el-dropdown-item command="resetPwd" :data-testid="'resetpwd-' + row.username">重置密码</el-dropdown-item>
+                  <el-dropdown-item command="toolGrant" :data-testid="'grant-' + row.username">工具权限</el-dropdown-item>
                   <el-dropdown-item command="pending" :disabled="row.status === 'pending'" :data-testid="'pending-' + row.username">
                     撤销为待审核
                   </el-dropdown-item>
@@ -453,6 +454,59 @@
         <el-button data-testid="detail-close" @click="detailVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <!-- 工具可见权限（2027-01-01 工具可见权限）：按用户勾「指定用户可见」的工具 -->
+    <el-dialog
+      v-model="toolGrantVisible"
+      :title="'工具权限 · ' + (toolGrantUser.username || '')"
+      :width="toolGrantWidth"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-loading="toolGrantLoading" data-testid="tool-grant-dialog">
+        <p class="dlg-tip">
+          只列出「可见范围 = 指定用户」的工具；勾选 = 加入白名单，保存时全量覆盖这个账号的专属工具权限（公开 / 登录可见的工具不受影响，站长永远全可见）。
+        </p>
+        <div v-if="!toolGrantLoading && toolGrantTools.length === 0" class="grant-empty">
+          暂无「指定用户」可见的工具，请先到「工具管理」里把某个工具的可见范围设为「指定用户」。
+        </div>
+        <template v-else>
+          <div class="grant-tool-list">
+            <el-checkbox
+              v-for="t in toolGrantTools"
+              :key="t.id"
+              :model-value="toolGrantToolIds.includes(t.id)"
+              @change="(v) => toggleToolGrantTool(t.id, v)"
+            >
+              <span class="grant-tool-name">{{ t.toolName }}</span>
+              <span class="grant-tool-route">{{ t.toolRoute }}</span>
+              <el-tag v-if="t.expiredForUser" type="info" size="small" effect="plain">已过期</el-tag>
+            </el-checkbox>
+          </div>
+          <div class="grant-expire-row">
+            <span class="grant-expire-label">到期时间</span>
+            <el-date-picker
+              v-model="toolGrantExpireAt"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="不填 = 永久有效"
+              clearable
+              style="width: 200px"
+            />
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="toolGrantVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="toolGrantSaving"
+          :disabled="toolGrantLoading || toolGrantTools.length === 0"
+          data-testid="tool-grant-save"
+          @click="submitToolGrant"
+        >保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -496,6 +550,9 @@ import {
   batchUnbanAppUsers,
   updateAppUserMaxRating
 } from '@/api/appUser'
+// 2027-01-01 工具可见权限：按用户看/改「指定用户可见」工具的专属授权
+import { listInfo } from '@/api/qtool/info'
+import { listUserGrants, saveUserGrants } from '@/api/qtool/grant'
 
 const { proxy } = getCurrentInstance()
 
@@ -544,6 +601,16 @@ const banSaving = ref(false)
 
 const detailVisible = ref(false)
 const detail = ref(null)
+
+/* 2027-01-01 工具可见权限（按用户维度）：只操作 visibility=2 的工具白名单 */
+const toolGrantVisible = ref(false)
+const toolGrantUser = ref({})
+const toolGrantTools = ref([])
+const toolGrantToolIds = ref([])
+const toolGrantExpireAt = ref(null)
+const toolGrantLoading = ref(false)
+const toolGrantSaving = ref(false)
+const toolGrantWidth = computed(() => (isNarrow.value ? '92%' : '560px'))
 
 /* 窄屏（375）适配：弹窗/抽屉宽度与分页布局跟着视口走 */
 const viewportWidth = ref(typeof window === 'undefined' ? 1440 : window.innerWidth)
@@ -664,6 +731,73 @@ async function handleRowCommand(command, row) {
   if (command === 'edit') return openEdit(row)
   if (command === 'resetPwd') return openResetPwd(row)
   if (command === 'delete') return handleDelete(row)
+  if (command === 'toolGrant') return openToolGrant(row)
+}
+
+/* ------------------------------------------------ 2027-01-01 工具可见权限（按用户选工具） */
+
+/**
+ * 打开「工具权限」弹窗：
+ *   · 工具清单 = 管理端工具列表里 visibility='2' 的那批（tool_info 只有个位数，一次 pageSize=100 拉全）；
+ *   · 用户已有授权 = GET /qtool/grant/by-user/{userId}（含过期行，过期的不勾选）；
+ *   · 保存 = POST /qtool/grant/save-by-user，全量覆盖该用户的白名单。
+ */
+async function openToolGrant(row) {
+  if (!row || row.id == null) return
+  toolGrantUser.value = { id: row.id, username: row.username }
+  toolGrantVisible.value = true
+  toolGrantLoading.value = true
+  toolGrantTools.value = []
+  toolGrantToolIds.value = []
+  toolGrantExpireAt.value = null
+  try {
+    const [toolsRes, grantsRes] = await Promise.all([
+      listInfo({ pageNum: 1, pageSize: 100, visibility: '2' }),
+      listUserGrants(row.id)
+    ])
+    const tools = Array.isArray(toolsRes.rows) ? toolsRes.rows : []
+    const grants = Array.isArray(grantsRes.data) ? grantsRes.data : []
+    const byTool = new Map(grants.map(g => [g.toolId, g]))
+    const active = grants.filter(g => !g.expired)
+    toolGrantTools.value = tools.map(t => {
+      const g = byTool.get(t.id)
+      return { id: t.id, toolName: t.toolName, toolRoute: t.toolRoute, expiredForUser: !!(g && g.expired) }
+    })
+    toolGrantToolIds.value = active.map(g => g.toolId)
+    const expires = new Set(active.map(g => g.expireAt || ''))
+    toolGrantExpireAt.value = active.length > 0 && expires.size === 1 ? (active[0].expireAt || null) : null
+  } catch (e) {
+    ElMessage.error('加载工具权限失败：' + errorText(e, '请求失败'))
+  } finally {
+    toolGrantLoading.value = false
+  }
+}
+
+function toggleToolGrantTool(toolId, checked) {
+  if (checked) {
+    if (!toolGrantToolIds.value.includes(toolId)) toolGrantToolIds.value = [...toolGrantToolIds.value, toolId]
+  } else {
+    toolGrantToolIds.value = toolGrantToolIds.value.filter(id => id !== toolId)
+  }
+}
+
+async function submitToolGrant() {
+  if (!toolGrantUser.value.id) return
+  toolGrantSaving.value = true
+  try {
+    const res = await saveUserGrants({
+      userId: toolGrantUser.value.id,
+      toolIds: toolGrantToolIds.value,
+      expireAt: toolGrantExpireAt.value || null
+    })
+    const saved = res && res.data != null ? res.data : toolGrantToolIds.value.length
+    ElMessage.success('已保存，「' + toolGrantUser.value.username + '」当前专属工具 ' + saved + ' 个')
+    toolGrantVisible.value = false
+  } catch (e) {
+    ElMessage.error('保存失败：' + errorText(e, '请求失败'))
+  } finally {
+    toolGrantSaving.value = false
+  }
 }
 
 /* ------------------------------------------------ P5.89 角色（两档：user 普通用户 / owner 站长） */
@@ -1317,6 +1451,41 @@ onBeforeUnmount(() => {
       flex-wrap: wrap;
     }
   }
+}
+
+/* 2027-01-01 工具可见权限弹窗：工具勾选列表 + 到期时间行 */
+.grant-empty {
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.grant-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 14px;
+}
+.grant-tool-list .el-checkbox {
+  height: auto;
+  margin-right: 0;
+}
+.grant-tool-name {
+  font-weight: 600;
+}
+.grant-tool-route {
+  margin: 0 6px 0 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.grant-expire-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.grant-expire-label {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
 }
 </style>
 
