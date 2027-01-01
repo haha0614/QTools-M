@@ -186,61 +186,76 @@
           <span class="mono dt" :data-testid="'lastlogin-' + row.username">{{ row.lastLoginAt || '—' }}</span>
         </template>
       </el-table-column>
-      <!-- 操作列：一行等宽按钮（详情/通过/拒绝/封禁·解封/更多），次要且低频的操作收进「更多」 -->
-      <el-table-column label="操作" width="300" :fixed="isNarrow ? false : 'right'" class-name="ops-column">
+      <!-- 操作列：状态驱动主操作（待审核=通过+拒绝；已拒绝=通过；已封禁=解封；正常只留详情+更多）；
+           编辑资料/重置密码/工具权限已并入「详情」弹窗；封禁/撤销为待审核/删除收进「更多」；站长行只留详情 -->
+      <el-table-column label="操作" width="220" :fixed="isNarrow ? false : 'right'" class-name="ops-column">
         <template #default="{ row }">
           <div class="ops-row" :data-testid="'ops-' + row.username">
             <el-button class="op-btn" size="small" :data-testid="'detail-' + row.username" @click="openDetail(row)">
               详情
             </el-button>
-            <el-button
-              class="op-btn"
-              size="small"
-              type="success"
-              plain
-              :disabled="row.status === 'approved'"
-              :data-testid="'approve-' + row.username"
-              @click="handleApprove(row)"
-            >
-              通过
-            </el-button>
-            <el-button
-              class="op-btn"
-              size="small"
-              type="warning"
-              plain
-              :disabled="row.status === 'rejected'"
-              :data-testid="'reject-' + row.username"
-              @click="openReject(row)"
-            >
-              拒绝
-            </el-button>
-            <el-button
-              class="op-btn"
-              size="small"
-              :type="row.banned ? 'success' : 'danger'"
-              plain
-              :data-testid="(row.banned ? 'unban-' : 'ban-') + row.username"
-              @click="row.banned ? handleUnban(row) : openBan(row)"
-            >
-              {{ row.banned ? '解封' : '封禁' }}
-            </el-button>
-            <el-dropdown trigger="click" class="op-more" @command="(cmd) => handleRowCommand(cmd, row)">
-              <el-button class="op-btn" size="small" :data-testid="'more-' + row.username">
-                更多<el-icon class="op-caret"><arrow-down /></el-icon>
+            <template v-if="!isOwnerRow(row)">
+              <el-button
+                v-if="!row.banned && (row.status === 'pending' || row.status === 'rejected')"
+                class="op-btn"
+                size="small"
+                type="success"
+                plain
+                :data-testid="'approve-' + row.username"
+                @click="handleApprove(row)"
+              >
+                通过
               </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="edit" :data-testid="'edit-' + row.username">编辑资料</el-dropdown-item>
-                  <el-dropdown-item command="resetPwd" :data-testid="'resetpwd-' + row.username">重置密码</el-dropdown-item>
-                  <el-dropdown-item command="toolGrant" :data-testid="'grant-' + row.username">工具权限</el-dropdown-item>
-                  <el-dropdown-item command="pending" :disabled="row.status === 'pending'" :data-testid="'pending-' + row.username">
-                    撤销为待审核
-                  </el-dropdown-item>
-                  <el-dropdown-item command="delete" divided :data-testid="'delete-' + row.username">删除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+              <el-button
+                v-if="!row.banned && row.status === 'pending'"
+                class="op-btn"
+                size="small"
+                type="warning"
+                plain
+                :data-testid="'reject-' + row.username"
+                @click="openReject(row)"
+              >
+                拒绝
+              </el-button>
+              <el-button
+                v-if="row.banned"
+                class="op-btn"
+                size="small"
+                type="success"
+                plain
+                :data-testid="'unban-' + row.username"
+                @click="handleUnban(row)"
+              >
+                解封
+              </el-button>
+              <el-dropdown
+                trigger="click"
+                placement="bottom-end"
+                popper-class="app-user-more-menu"
+                class="op-more"
+                @command="(cmd) => handleRowCommand(cmd, row)"
+              >
+                <el-button class="op-btn op-more-btn" size="small" :data-testid="'more-' + row.username">
+                  更多<el-icon class="op-caret"><arrow-down /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-if="!row.banned"
+                      command="ban"
+                      class="menu-danger"
+                      :data-testid="'ban-' + row.username"
+                    >封禁</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="row.status !== 'pending'"
+                      command="pending"
+                      :data-testid="'pending-' + row.username"
+                    >撤销为待审核</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided class="menu-danger" :data-testid="'delete-' + row.username">删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
           </div>
         </template>
       </el-table-column>
@@ -284,66 +299,6 @@
       </template>
     </el-dialog>
 
-    <!-- 编辑资料 -->
-    <el-dialog v-model="editVisible" title="编辑资料" :width="dialogWidth" append-to-body destroy-on-close>
-      <div data-testid="edit-dialog">
-        <p class="dlg-tip">正在编辑 <b>{{ editRow && editRow.username }}</b>（用户名是登录名，不能在这里改）。</p>
-        <el-form label-width="76px" label-position="top">
-          <el-form-item label="昵称">
-            <el-input v-model="editForm.nickname" maxlength="64" placeholder="展示用昵称" data-testid="edit-nickname" />
-          </el-form-item>
-          <el-form-item label="头像 URL">
-            <el-input v-model="editForm.avatar" placeholder="https://… （留空 = 清空头像）" data-testid="edit-avatar" />
-          </el-form-item>
-          <el-form-item label="管理员备注">
-            <el-input
-              v-model="editForm.adminNote"
-              type="textarea"
-              :rows="2"
-              maxlength="255"
-              show-word-limit
-              placeholder="仅后台可见，不参与登录拦截（留空 = 清空）"
-              data-testid="edit-note"
-            />
-          </el-form-item>
-        </el-form>
-        <p v-if="editError" class="dlg-error" data-testid="edit-error">{{ editError }}</p>
-      </div>
-      <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="editSaving" data-testid="edit-save" @click="submitEdit">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 重置密码 -->
-    <el-dialog v-model="pwdVisible" title="重置密码" :width="dialogWidth" append-to-body destroy-on-close>
-      <div data-testid="pwd-dialog">
-        <p class="dlg-tip">
-          正在重置 <b>{{ pwdRow && pwdRow.username }}</b> 的密码。重置后旧密码立即失效，该账号所有已登录会话一并下线。
-        </p>
-        <el-form label-position="top">
-          <el-form-item label="新密码（留空 = 自动生成随机密码）">
-            <el-input v-model="pwdInput" maxlength="64" show-password placeholder="8~64 位，须含字母和数字" data-testid="pwd-input" />
-          </el-form-item>
-        </el-form>
-        <div v-if="pwdResult" class="pwd-result" data-testid="pwd-result">
-          <p class="pwd-result-title">新密码（只显示这一次，请立即复制）：</p>
-          <div class="pwd-result-row">
-            <code :data-testid="'pwd-value-' + pwdRow.username">{{ pwdResult }}</code>
-            <el-button size="small" type="primary" plain data-testid="pwd-copy" @click="copyPassword">复制</el-button>
-          </div>
-          <p class="pwd-hint">会话已撤销 {{ pwdRevoked }} 个；关闭弹窗后无法再次查看该密码。</p>
-        </div>
-        <p v-if="pwdError" class="dlg-error" data-testid="pwd-error">{{ pwdError }}</p>
-      </div>
-      <template #footer>
-        <el-button @click="pwdVisible = false">关闭</el-button>
-        <el-button type="primary" :loading="pwdSaving" data-testid="pwd-confirm" @click="submitResetPwd">
-          {{ pwdResult ? '再次重置' : '确认重置' }}
-        </el-button>
-      </template>
-    </el-dialog>
-
     <!-- 封禁 -->
     <el-dialog v-model="banVisible" title="封禁账号" :width="dialogWidth" append-to-body destroy-on-close>
       <div data-testid="ban-dialog">
@@ -367,7 +322,7 @@
       </template>
     </el-dialog>
 
-    <!-- 详情：弹窗（分区：基本信息 / 状态与审核 / 数据统计；开发者口径说明不再上屏，改挂 ? tooltip） -->
+    <!-- 详情：弹窗（2027-01-01 优化：详情与管理合一，四个页签：概览 / 资料 / 安全 / 工具权限） -->
     <el-dialog
       v-model="detailVisible"
       title="账号详情"
@@ -376,8 +331,27 @@
       append-to-body
       destroy-on-close
       data-testid="detail-dialog"
+      @closed="onDetailClosed"
     >
       <div v-if="detail" data-testid="detail-panel" class="detail-panel">
+        <div class="detail-hero" data-testid="detail-hero">
+          <el-avatar :size="40" :src="detail.avatar || undefined" class="detail-avatar">
+            {{ (detail.nickname || detail.username || '?').slice(0, 1) }}
+          </el-avatar>
+          <div class="detail-hero-main">
+            <div class="detail-hero-name">
+              {{ detail.nickname || detail.username }}
+              <span class="detail-hero-account">@{{ detail.username }}</span>
+            </div>
+            <div class="detail-hero-tags">
+              <el-tag :type="tagType(detail)" effect="light" size="small">{{ detail.badgeText || detail.statusText || detail.status }}</el-tag>
+              <el-tag :type="roleTagType(detail.role)" effect="light" size="small">{{ detail.roleText || roleText(detail.role) }}</el-tag>
+              <el-tag v-if="detail.banned" type="danger" effect="plain" size="small">已封禁</el-tag>
+            </div>
+          </div>
+        </div>
+        <el-tabs v-model="detailTab" class="detail-tabs" data-testid="detail-tabs" @tab-change="handleDetailTabChange">
+          <el-tab-pane label="概览" name="overview">
         <section class="detail-section" data-testid="detail-section-basic">
           <h4 class="section-title">基本信息</h4>
           <el-descriptions :column="detailColumns" border size="small">
@@ -449,62 +423,124 @@
             </el-descriptions-item>
           </el-descriptions>
         </section>
+          </el-tab-pane>
+
+          <el-tab-pane label="资料" name="profile">
+            <div data-testid="detail-profile-pane" class="detail-pane">
+              <p class="dlg-tip">正在编辑 <b>{{ detail.username }}</b>（用户名是登录名，不能在这里改）。</p>
+              <el-form label-position="top" @submit.prevent>
+                <el-form-item label="昵称">
+                  <el-input v-model="editForm.nickname" maxlength="64" placeholder="展示用昵称" data-testid="edit-nickname" />
+                </el-form-item>
+                <el-form-item label="头像 URL">
+                  <el-input v-model="editForm.avatar" placeholder="https://… （留空 = 清空头像）" data-testid="edit-avatar" />
+                </el-form-item>
+                <el-form-item label="管理员备注">
+                  <el-input
+                    v-model="editForm.adminNote"
+                    type="textarea"
+                    :rows="2"
+                    maxlength="255"
+                    show-word-limit
+                    placeholder="仅后台可见，不参与登录拦截（留空 = 清空）"
+                    data-testid="edit-note"
+                  />
+                </el-form-item>
+              </el-form>
+              <p v-if="editError" class="dlg-error" data-testid="edit-error">{{ editError }}</p>
+              <div class="pane-actions">
+                <el-button type="primary" :loading="editSaving" data-testid="edit-save" @click="submitEdit">保存资料</el-button>
+              </div>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="安全" name="security">
+            <div data-testid="detail-security-pane" class="detail-pane">
+              <p class="dlg-tip">
+                正在重置 <b>{{ detail.username }}</b> 的密码。重置后旧密码立即失效，该账号所有已登录会话一并下线。
+              </p>
+              <el-form label-position="top" @submit.prevent>
+                <el-form-item label="新密码（留空 = 自动生成随机密码）">
+                  <el-input
+                    v-model="pwdInput"
+                    maxlength="64"
+                    show-password
+                    placeholder="8~64 位，须含字母和数字"
+                    data-testid="pwd-input"
+                    @keyup.enter="submitResetPwd"
+                  />
+                </el-form-item>
+              </el-form>
+              <div class="pane-actions">
+                <el-button type="primary" :loading="pwdSaving" data-testid="pwd-confirm" @click="submitResetPwd">
+                  {{ pwdResult ? '再次重置' : '确认重置' }}
+                </el-button>
+              </div>
+              <div v-if="pwdResult" class="pwd-result" data-testid="pwd-result">
+                <p class="pwd-result-title">新密码（只显示这一次，请立即复制）：</p>
+                <div class="pwd-result-row">
+                  <code :data-testid="'pwd-value-' + detail.username">{{ pwdResult }}</code>
+                  <el-button size="small" type="primary" plain data-testid="pwd-copy" @click="copyPassword">复制</el-button>
+                </div>
+                <p class="pwd-hint">会话已撤销 {{ pwdRevoked }} 个；关闭弹窗后无法再次查看该密码。</p>
+              </div>
+              <p v-if="pwdError" class="dlg-error" data-testid="pwd-error">{{ pwdError }}</p>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="工具权限" name="grant">
+            <div data-testid="detail-grant-pane" class="detail-pane">
+              <div v-if="detailIsOwner" class="grant-owner-tip" data-testid="grant-owner-tip">
+                站长默认全部工具可用，无需配置专属工具权限。
+              </div>
+              <div v-else v-loading="toolGrantLoading" class="grant-pane-body" data-testid="tool-grant-dialog">
+                <p class="dlg-tip">
+                  只列出「可见范围 = 指定用户」的工具；勾选 = 加入白名单，保存时全量覆盖这个账号的专属工具权限（公开 / 登录可见的工具不受影响，站长永远全可见）。
+                </p>
+                <div v-if="!toolGrantLoading && toolGrantTools.length === 0" class="grant-empty">
+                  暂无「指定用户」可见的工具，请先到「工具管理」里把某个工具的可见范围设为「指定用户」。
+                </div>
+                <template v-else>
+                  <div class="grant-tool-list">
+                    <el-checkbox
+                      v-for="t in toolGrantTools"
+                      :key="t.id"
+                      :model-value="toolGrantToolIds.includes(t.id)"
+                      @change="(v) => toggleToolGrantTool(t.id, v)"
+                    >
+                      <span class="grant-tool-name">{{ t.toolName }}</span>
+                      <span class="grant-tool-route">{{ t.toolRoute }}</span>
+                      <el-tag v-if="t.expiredForUser" type="info" size="small" effect="plain">已过期</el-tag>
+                    </el-checkbox>
+                  </div>
+                  <div class="grant-expire-row">
+                    <span class="grant-expire-label">到期时间</span>
+                    <el-date-picker
+                      v-model="toolGrantExpireAt"
+                      type="datetime"
+                      value-format="YYYY-MM-DD HH:mm:ss"
+                      placeholder="不填 = 永久有效"
+                      clearable
+                      style="width: 200px"
+                    />
+                  </div>
+                  <div class="pane-actions">
+                    <el-button
+                      type="primary"
+                      :loading="toolGrantSaving"
+                      :disabled="toolGrantLoading || toolGrantTools.length === 0"
+                      data-testid="tool-grant-save"
+                      @click="submitToolGrant"
+                    >保存工具权限</el-button>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
       </div>
       <template #footer>
         <el-button data-testid="detail-close" @click="detailVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 工具可见权限（2027-01-01 工具可见权限）：按用户勾「指定用户可见」的工具 -->
-    <el-dialog
-      v-model="toolGrantVisible"
-      :title="'工具权限 · ' + (toolGrantUser.username || '')"
-      :width="toolGrantWidth"
-      append-to-body
-      destroy-on-close
-    >
-      <div v-loading="toolGrantLoading" data-testid="tool-grant-dialog">
-        <p class="dlg-tip">
-          只列出「可见范围 = 指定用户」的工具；勾选 = 加入白名单，保存时全量覆盖这个账号的专属工具权限（公开 / 登录可见的工具不受影响，站长永远全可见）。
-        </p>
-        <div v-if="!toolGrantLoading && toolGrantTools.length === 0" class="grant-empty">
-          暂无「指定用户」可见的工具，请先到「工具管理」里把某个工具的可见范围设为「指定用户」。
-        </div>
-        <template v-else>
-          <div class="grant-tool-list">
-            <el-checkbox
-              v-for="t in toolGrantTools"
-              :key="t.id"
-              :model-value="toolGrantToolIds.includes(t.id)"
-              @change="(v) => toggleToolGrantTool(t.id, v)"
-            >
-              <span class="grant-tool-name">{{ t.toolName }}</span>
-              <span class="grant-tool-route">{{ t.toolRoute }}</span>
-              <el-tag v-if="t.expiredForUser" type="info" size="small" effect="plain">已过期</el-tag>
-            </el-checkbox>
-          </div>
-          <div class="grant-expire-row">
-            <span class="grant-expire-label">到期时间</span>
-            <el-date-picker
-              v-model="toolGrantExpireAt"
-              type="datetime"
-              value-format="YYYY-MM-DD HH:mm:ss"
-              placeholder="不填 = 永久有效"
-              clearable
-              style="width: 200px"
-            />
-          </div>
-        </template>
-      </div>
-      <template #footer>
-        <el-button @click="toolGrantVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="toolGrantSaving"
-          :disabled="toolGrantLoading || toolGrantTools.length === 0"
-          data-testid="tool-grant-save"
-          @click="submitToolGrant"
-        >保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -579,14 +615,11 @@ const rejectNote = ref('')
 const rejectError = ref('')
 const rejectSaving = ref(false)
 
-const editVisible = ref(false)
-const editRow = ref(null)
+// 资料 / 重置密码 / 工具权限均已并入「账号详情」弹窗的页签，不再单独开弹窗
 const editForm = reactive({ nickname: '', avatar: '', adminNote: '' })
 const editError = ref('')
 const editSaving = ref(false)
 
-const pwdVisible = ref(false)
-const pwdRow = ref(null)
 const pwdInput = ref('')
 const pwdResult = ref('')
 const pwdRevoked = ref(0)
@@ -601,23 +634,24 @@ const banSaving = ref(false)
 
 const detailVisible = ref(false)
 const detail = ref(null)
+const detailTab = ref('overview')
+const detailIsOwner = computed(() => !!(detail.value && detail.value.role === 'owner'))
 
-/* 2027-01-01 工具可见权限（按用户维度）：只操作 visibility=2 的工具白名单 */
-const toolGrantVisible = ref(false)
-const toolGrantUser = ref({})
+/* 2027-01-01 工具可见权限（按用户维度）：只操作 visibility=2 的工具白名单；作为详情弹窗第四个页签懒加载 */
 const toolGrantTools = ref([])
 const toolGrantToolIds = ref([])
 const toolGrantExpireAt = ref(null)
 const toolGrantLoading = ref(false)
 const toolGrantSaving = ref(false)
-const toolGrantWidth = computed(() => (isNarrow.value ? '92%' : '560px'))
+const toolGrantLoadedId = ref(null)
+let grantLoadSeq = 0
 
 /* 窄屏（375）适配：弹窗/抽屉宽度与分页布局跟着视口走 */
 const viewportWidth = ref(typeof window === 'undefined' ? 1440 : window.innerWidth)
 const isNarrow = computed(() => viewportWidth.value < 768)
 const dialogWidth = computed(() => (isNarrow.value ? '92%' : '480px'))
-/* 详情弹窗：宽 min(720px, 94vw)，窄屏自动全宽；描述列数跟着视口走 */
-const detailWidth = 'min(720px, 94vw)'
+/* 详情弹窗：宽 min(760px, 94vw)，窄屏自动全宽；内部四个页签（概览/资料/安全/工具权限） */
+const detailWidth = 'min(760px, 94vw)'
 const detailColumns = computed(() => (isNarrow.value ? 1 : 2))
 function onResize() {
   viewportWidth.value = window.innerWidth
@@ -725,36 +759,41 @@ async function afterWrite() {
   await loadAll()
 }
 
-/** 「更多」菜单只放次要操作：通过 / 拒绝 / 封禁·解封已在操作列外露，不再从这里派发 */
+/** 「更多」菜单只放状态流转/危险操作：封禁 / 撤销为待审核 / 删除；资料、密码、工具权限已并入详情弹窗 */
 async function handleRowCommand(command, row) {
+  if (command === 'ban') return openBan(row)
   if (command === 'pending') return handleReset2Pending(row)
-  if (command === 'edit') return openEdit(row)
-  if (command === 'resetPwd') return openResetPwd(row)
   if (command === 'delete') return handleDelete(row)
-  if (command === 'toolGrant') return openToolGrant(row)
 }
 
-/* ------------------------------------------------ 2027-01-01 工具可见权限（按用户选工具） */
+/* ------------------------------------------------ 2027-01-01 工具可见权限（按用户选工具，详情弹窗「工具权限」页签） */
 
 /**
- * 打开「工具权限」弹窗：
+ * 加载某用户的工具权限（只列 visibility='2' 的工具）：
  *   · 工具清单 = 管理端工具列表里 visibility='2' 的那批（tool_info 只有个位数，一次 pageSize=100 拉全）；
  *   · 用户已有授权 = GET /qtool/grant/by-user/{userId}（含过期行，过期的不勾选）；
- *   · 保存 = POST /qtool/grant/save-by-user，全量覆盖该用户的白名单。
+ *   · 保存 = POST /qtool/grant/save-by-user，全量覆盖该用户的白名单；
+ *   · 站长永远全可见，直接跳过接口并在页签里显示说明。
  */
-async function openToolGrant(row) {
-  if (!row || row.id == null) return
-  toolGrantUser.value = { id: row.id, username: row.username }
-  toolGrantVisible.value = true
-  toolGrantLoading.value = true
+async function loadToolGrantForDetail(user) {
+  if (!user || user.id == null) return
+  const uid = user.id
+  const seq = ++grantLoadSeq
+  toolGrantLoadedId.value = uid
   toolGrantTools.value = []
   toolGrantToolIds.value = []
   toolGrantExpireAt.value = null
+  if (isOwnerRow(user)) {
+    toolGrantLoading.value = false
+    return
+  }
+  toolGrantLoading.value = true
   try {
     const [toolsRes, grantsRes] = await Promise.all([
       listInfo({ pageNum: 1, pageSize: 100, visibility: '2' }),
-      listUserGrants(row.id)
+      listUserGrants(uid)
     ])
+    if (seq !== grantLoadSeq || !detailVisible.value || !detail.value || detail.value.id !== uid) return
     const tools = Array.isArray(toolsRes.rows) ? toolsRes.rows : []
     const grants = Array.isArray(grantsRes.data) ? grantsRes.data : []
     const byTool = new Map(grants.map(g => [g.toolId, g]))
@@ -767,9 +806,18 @@ async function openToolGrant(row) {
     const expires = new Set(active.map(g => g.expireAt || ''))
     toolGrantExpireAt.value = active.length > 0 && expires.size === 1 ? (active[0].expireAt || null) : null
   } catch (e) {
-    ElMessage.error('加载工具权限失败：' + errorText(e, '请求失败'))
+    if (seq === grantLoadSeq) {
+      toolGrantLoadedId.value = null
+      ElMessage.error('加载工具权限失败：' + errorText(e, '请求失败'))
+    }
   } finally {
-    toolGrantLoading.value = false
+    if (seq === grantLoadSeq) toolGrantLoading.value = false
+  }
+}
+
+function handleDetailTabChange(name) {
+  if (name === 'grant' && detail.value && toolGrantLoadedId.value !== detail.value.id) {
+    loadToolGrantForDetail(detail.value)
   }
 }
 
@@ -782,17 +830,17 @@ function toggleToolGrantTool(toolId, checked) {
 }
 
 async function submitToolGrant() {
-  if (!toolGrantUser.value.id) return
+  const target = detail.value
+  if (!target || target.id == null || isOwnerRow(target)) return
   toolGrantSaving.value = true
   try {
     const res = await saveUserGrants({
-      userId: toolGrantUser.value.id,
+      userId: target.id,
       toolIds: toolGrantToolIds.value,
       expireAt: toolGrantExpireAt.value || null
     })
     const saved = res && res.data != null ? res.data : toolGrantToolIds.value.length
-    ElMessage.success('已保存，「' + toolGrantUser.value.username + '」当前专属工具 ' + saved + ' 个')
-    toolGrantVisible.value = false
+    ElMessage.success('已保存，「' + target.username + '」当前专属工具 ' + saved + ' 个')
   } catch (e) {
     ElMessage.error('保存失败：' + errorText(e, '请求失败'))
   } finally {
@@ -809,6 +857,11 @@ function roleTagType(role) {
 
 function roleText(role) {
   return role === 'owner' ? '站长' : '普通用户'
+}
+
+/** 站长行不显示状态流转/危险操作（只留「详情」），避免误封/误删站长账号 */
+function isOwnerRow(row) {
+  return !!(row && row.role === 'owner')
 }
 
 /**
@@ -915,27 +968,29 @@ async function handleReset2Pending(row) {
   }
 }
 
-/* ---------------------------------------------------------------- 编辑资料 */
-function openEdit(row) {
-  editRow.value = row
-  editForm.nickname = row.nickname || ''
-  editForm.avatar = row.avatar || ''
-  editForm.adminNote = row.adminNote || ''
-  editError.value = ''
-  editVisible.value = true
-  // 列表接口不带 avatar（MEDIUMTEXT 太大），进详情拿一次
-  getAppUser(row.id)
-    .then((res) => {
-      const data = unwrap(res)
-      if (data && typeof data === 'object' && editVisible.value) {
-        editForm.avatar = data.avatar || ''
-        editForm.adminNote = data.adminNote || ''
-      }
-    })
-    .catch(() => {})
+/* ---------------------------------------------------------------- 编辑资料（详情弹窗「资料」页签） */
+function syncEditForm(row) {
+  editForm.nickname = (row && row.nickname) || ''
+  editForm.avatar = (row && row.avatar) || ''
+  editForm.adminNote = (row && row.adminNote) || ''
+}
+
+async function refreshDetailById(id) {
+  try {
+    const data = unwrap(await getAppUser(id))
+    if (data && typeof data === 'object' && detailVisible.value && detail.value && detail.value.id === id) {
+      detail.value = data
+      return data
+    }
+  } catch (e) {
+    // 详情刷新失败不打断主流程
+  }
+  return null
 }
 
 async function submitEdit() {
+  const target = detail.value
+  if (!target || target.id == null) return
   const nickname = (editForm.nickname || '').trim()
   if (!nickname) {
     editError.value = '昵称不能为空'
@@ -944,14 +999,16 @@ async function submitEdit() {
   editSaving.value = true
   editError.value = ''
   try {
-    await updateAppUser(editRow.value.id, {
+    await updateAppUser(target.id, {
       nickname,
       avatar: editForm.avatar || '',
       adminNote: editForm.adminNote || ''
     })
-    editVisible.value = false
-    ElMessage.success('资料已保存：' + editRow.value.username)
+    ElMessage.success('资料已保存：' + target.username)
     await afterWrite()
+    // 列表刷新完后，再刷新详情里的昵称/头像/备注（不关闭弹窗，留在「资料」页签）
+    const data = await refreshDetailById(target.id)
+    if (data) syncEditForm(data)
   } catch (e) {
     editError.value = errorText(e, '保存失败')
   } finally {
@@ -959,17 +1016,10 @@ async function submitEdit() {
   }
 }
 
-/* ---------------------------------------------------------------- 重置密码 */
-function openResetPwd(row) {
-  pwdRow.value = row
-  pwdInput.value = ''
-  pwdResult.value = ''
-  pwdRevoked.value = 0
-  pwdError.value = ''
-  pwdVisible.value = true
-}
-
+/* ---------------------------------------------------------------- 重置密码（详情弹窗「安全」页签） */
 async function submitResetPwd() {
+  const target = detail.value
+  if (!target || target.id == null) return
   const typed = (pwdInput.value || '').trim()
   if (typed && (typed.length < 8 || typed.length > 64)) {
     pwdError.value = '密码长度必须是 8~64 位'
@@ -981,7 +1031,7 @@ async function submitResetPwd() {
   }
   try {
     await ElMessageBox.confirm(
-      '确认重置 ' + pwdRow.value.username + ' 的密码？旧密码立即失效，该账号所有会话会被撤销。',
+      '确认重置 ' + target.username + ' 的密码？旧密码立即失效，该账号所有会话会被撤销。',
       '二次确认',
       { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' }
     )
@@ -991,11 +1041,13 @@ async function submitResetPwd() {
   pwdSaving.value = true
   pwdError.value = ''
   try {
-    const data = unwrap(await resetAppUserPassword(pwdRow.value.id, typed))
-    pwdRevoked.value = Number((data && data.sessionsRevoked) || 0)
-    pwdResult.value = (data && data.password) || typed
-    pwdInput.value = ''
-    ElMessage.success('密码已重置：' + pwdRow.value.username)
+    const data = unwrap(await resetAppUserPassword(target.id, typed))
+    if (detailVisible.value && detail.value && detail.value.id === target.id) {
+      pwdRevoked.value = Number((data && data.sessionsRevoked) || 0)
+      pwdResult.value = (data && data.password) || typed
+      pwdInput.value = ''
+    }
+    ElMessage.success('密码已重置：' + target.username)
     await loadStats()
   } catch (e) {
     pwdError.value = errorText(e, '重置失败')
@@ -1163,16 +1215,59 @@ async function handleBatchUnban() {
   }
 }
 
-/* ---------------------------------------------------------------- 详情 */
+/* ---------------------------------------------------------------- 详情（概览/资料/安全/工具权限合一） */
 async function openDetail(row) {
+  grantLoadSeq += 1
   detail.value = row
+  detailTab.value = 'overview'
+  syncEditForm(row)
+  editError.value = ''
+  pwdInput.value = ''
+  pwdResult.value = ''
+  pwdRevoked.value = 0
+  pwdError.value = ''
+  toolGrantLoadedId.value = null
+  toolGrantTools.value = []
+  toolGrantToolIds.value = []
+  toolGrantExpireAt.value = null
+  toolGrantLoading.value = false
+  toolGrantSaving.value = false
   detailVisible.value = true
+  const uid = row.id
+  const snapshot = JSON.stringify({ nickname: editForm.nickname, avatar: editForm.avatar, adminNote: editForm.adminNote })
   try {
-    const data = unwrap(await getAppUser(row.id))
-    if (data && typeof data === 'object') detail.value = data
+    const data = unwrap(await getAppUser(uid))
+    if (data && typeof data === 'object' && detailVisible.value && detail.value && detail.value.id === uid) {
+      detail.value = data
+      // 用户还没改过资料页签时，补全列表接口不带的 avatar/adminNote（并同步详情里的昵称等）
+      if (JSON.stringify({ nickname: editForm.nickname, avatar: editForm.avatar, adminNote: editForm.adminNote }) === snapshot) {
+        syncEditForm(data)
+      }
+      if (detailTab.value === 'grant' && toolGrantLoadedId.value !== uid) {
+        loadToolGrantForDetail(data)
+      }
+    }
   } catch (e) {
     // 详情拿不到就展示列表行里的字段，不打断
   }
+}
+
+function onDetailClosed() {
+  if (detailVisible.value) return
+  grantLoadSeq += 1
+  detail.value = null
+  detailTab.value = 'overview'
+  editError.value = ''
+  pwdInput.value = ''
+  pwdResult.value = ''
+  pwdRevoked.value = 0
+  pwdError.value = ''
+  toolGrantLoadedId.value = null
+  toolGrantTools.value = []
+  toolGrantToolIds.value = []
+  toolGrantExpireAt.value = null
+  toolGrantLoading.value = false
+  toolGrantSaving.value = false
 }
 
 onMounted(() => {
@@ -1306,7 +1401,8 @@ onBeforeUnmount(() => {
   .role-select {
     width: 104px;
   }
-  /* 操作列：一行等宽按钮，垂直居中、左对齐；间距 6px 用 flex gap，不叠 el-button 的默认 margin */
+  /* 操作列：按钮宽度随文字自适应（不再等宽 52px），间距 6px 用 flex gap；
+     外露按钮按状态只有 2~4 个，其余收进「更多」，列宽 220px 不再挤压其它列 */
   .ops-row {
     display: flex;
     flex-wrap: nowrap;
@@ -1315,13 +1411,17 @@ onBeforeUnmount(() => {
     gap: 6px;
   }
   .op-btn {
-    width: 52px;
+    width: auto;
+    min-width: 44px;
     height: 28px;
     min-height: 28px;
     margin: 0;
-    padding: 0 4px;
+    padding: 0 8px;
     font-size: 12px;
     line-height: 1;
+  }
+  .op-more-btn {
+    padding: 0 7px;
   }
   .op-btn + .op-btn {
     margin-left: 0;
@@ -1395,7 +1495,74 @@ onBeforeUnmount(() => {
     color: var(--el-text-color-secondary);
   }
 
-  /* 详情弹窗：三段分区 + 统计项的 ? 说明 */
+  /* 详情弹窗：头部身份条 + 四页签内容 + 统计项的 ? 说明 */
+  .detail-panel {
+    min-width: 0;
+  }
+  .detail-hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .detail-avatar {
+    flex: 0 0 auto;
+    background: var(--el-fill-color);
+    color: var(--el-text-color-primary);
+    font-weight: 600;
+  }
+  .detail-hero-main {
+    min-width: 0;
+  }
+  .detail-hero-name {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--el-text-color-primary);
+  }
+  .detail-hero-account {
+    margin-left: 6px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--el-text-color-secondary);
+  }
+  .detail-hero-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .detail-tabs {
+    :deep(.el-tabs__header) {
+      margin-bottom: 12px;
+    }
+    :deep(.el-tabs__nav-wrap::after) {
+      background-color: var(--el-border-color-lighter);
+    }
+  }
+  .detail-pane {
+    min-height: 180px;
+  }
+  .pane-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .grant-owner-tip {
+    padding: 18px 12px;
+    border: 1px dashed var(--el-border-color);
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--el-text-color-secondary);
+    text-align: center;
+  }
+  .grant-pane-body {
+    min-height: 160px;
+  }
   .detail-section + .detail-section {
     margin-top: 16px;
   }
@@ -1491,11 +1658,22 @@ onBeforeUnmount(() => {
 
 <style lang="scss">
 /* 详情弹窗 append-to-body：scoped 选择器够不到，这里用唯一的 .detail-dialog 类兜住
-   375 窄屏下三段分区会比视口高，给 body 定高内滚，标题栏与「关闭」按钮始终可见 */
+   375 窄屏下内容会比视口高，给 body 定高内滚，标题栏与「关闭」按钮始终可见 */
 .detail-dialog {
   .el-dialog__body {
     max-height: 70vh;
     overflow-y: auto;
+  }
+}
+/* 「更多」菜单下拉挂在 body 上，危险操作（封禁/删除）用红色区分，避免和普通状态操作混在一起 */
+.app-user-more-menu {
+  .menu-danger {
+    color: var(--el-color-danger);
+  }
+  .el-dropdown-menu__item.menu-danger:not(.is-disabled):hover,
+  .el-dropdown-menu__item.menu-danger:not(.is-disabled):focus {
+    color: var(--el-color-danger);
+    background-color: var(--el-color-danger-light-9);
   }
 }
 </style>
