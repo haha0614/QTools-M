@@ -104,19 +104,22 @@
     
           :tooltip-options="{ appendTo: 'body' }">
       <el-table-column type="selection" width="36" />
-      <el-table-column label="ID" width="40">
+      <el-table-column label="ID" width="44">
         <template #default="{ row }">
           <span class="mono" :data-testid="'user-id-' + row.username">{{ row.id }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="用户名" min-width="80" show-overflow-tooltip>
+      <el-table-column label="用户" min-width="150">
         <template #default="{ row }">
-          <span class="u-name" :data-testid="'user-name-' + row.username">{{ row.username }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="昵称" width="132" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span :data-testid="'nickname-' + row.username">{{ row.nickname || '—' }}</span>
+          <div class="user-cell">
+            <el-avatar :size="28" :src="avatarSrc(row.avatar)" class="user-avatar">
+              {{ (row.nickname || row.username || '?').slice(0, 1).toUpperCase() }}
+            </el-avatar>
+            <div class="user-meta">
+              <span class="user-nickname" :data-testid="'nickname-' + row.username">{{ row.nickname || '—' }}</span>
+              <span class="user-account" :data-testid="'user-name-' + row.username">@{{ row.username }}</span>
+            </div>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="68">
@@ -127,7 +130,7 @@
         </template>
       </el-table-column>
       <!-- P5.89：角色列（两档）—— 行内切换走 PUT /api/app/admin/users/{id} {role}（需 app:user:edit） -->
-      <el-table-column label="角色" width="118">
+      <el-table-column label="角色" width="112">
         <template #default="{ row }">
           <el-select
             :model-value="row.role || 'user'"
@@ -143,7 +146,7 @@
         </template>
       </el-table-column>
       <!-- P6.26：可见内容上限（owner 不受限） -->
-      <el-table-column label="可见内容" width="118">
+      <el-table-column label="可见内容" width="112">
         <template #default="{ row }">
           <!-- P6.28：owner 不受上限限制，显示「不受限」而不是一个锁死的档位（会被误会成只给到指导级） -->
           <el-tag v-if="(row.role || 'user') === 'owner'" size="small" type="info" :data-testid="'maxrating-' + row.username">不受限</el-tag>
@@ -161,14 +164,32 @@
           </el-select>
         </template>
       </el-table-column>
-      <el-table-column label="收藏数" width="58" align="right">
+      <el-table-column label="工具权限" min-width="170">
         <template #default="{ row }">
-          <span class="num" :data-testid="'favorite-' + row.username">{{ showCount(row.favoriteCount) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="播放列表数" width="88" align="right">
-        <template #default="{ row }">
-          <span class="num" :data-testid="'playlist-' + row.username">{{ showCount(row.playlistCount) }}</span>
+          <el-tooltip :content="toolAccessTooltip(row)" placement="top" :disabled="!row.toolAccess">
+            <div class="tool-access-cell" :data-testid="'tool-access-' + row.username">
+              <template v-if="row.toolAccess">
+                <template v-if="isOwnerRow(row)">
+                  <el-tag size="small" type="warning" effect="light">全部 {{ row.toolAccess.totalCount || 0 }} 个</el-tag>
+                </template>
+                <template v-else>
+                  <el-tag size="small" type="info" effect="plain">公开 {{ row.toolAccess.publicCount || 0 }}</el-tag>
+                  <el-tag v-if="row.toolAccess.loginCount > 0" size="small" type="info" effect="plain">
+                    登录 {{ row.toolAccess.loginCount }}
+                  </el-tag>
+                  <el-tag
+                    v-for="g in row.toolAccess.specific || []"
+                    :key="g.toolId"
+                    size="small"
+                    :type="g.expired ? 'info' : 'primary'"
+                    :effect="g.expired ? 'plain' : 'light'"
+                    :class="{ 'is-expired': g.expired }"
+                  >{{ g.toolName }}<template v-if="g.expired">（已过期）</template></el-tag>
+                </template>
+              </template>
+              <span v-else class="num">—</span>
+            </div>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="封禁原因" min-width="84" show-overflow-tooltip>
@@ -364,11 +385,10 @@
             <el-descriptions-item label="最近修改">{{ detail.updateTime || '—' }}</el-descriptions-item>
             <el-descriptions-item label="注册 IP">{{ detail.registerIp || '—' }}</el-descriptions-item>
           </el-descriptions>
-          <div class="identity-block">
+          <div v-if="detailIdentities.length" class="identity-block">
             <span class="identity-label">登录身份</span>
-            <span v-if="!detail.identities || !detail.identities.length" class="identity-empty">—</span>
-            <span v-for="it in detail.identities" :key="it.type + it.identifier" class="identity-line">
-              {{ it.type }}：{{ it.identifier }}
+            <span v-for="it in detailIdentities" :key="it.type + it.identifier" class="identity-line">
+              {{ identityTypeText(it.type) }}：{{ it.identifier }}
             </span>
           </div>
         </section>
@@ -390,34 +410,68 @@
             <el-descriptions-item label="审核备注">{{ detail.reviewNote || '—' }}</el-descriptions-item>
             <el-descriptions-item label="管理员备注">{{ detail.adminNote || '—' }}</el-descriptions-item>
             <el-descriptions-item label="审核时间">{{ detail.reviewedAt || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="审核人 ID">{{ detail.reviewedBy || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="审核人" :span="detailColumns">
+              <div v-if="detail.reviewer" class="reviewer-cell" data-testid="detail-reviewer">
+                <el-avatar :size="26" :src="avatarSrc(detail.reviewer.avatar)" class="reviewer-avatar">
+                  {{ (detail.reviewer.nickName || detail.reviewer.userName || '?').slice(0, 1).toUpperCase() }}
+                </el-avatar>
+                <div class="reviewer-meta">
+                  <div class="reviewer-name">
+                    {{ detail.reviewer.nickName || detail.reviewer.userName || ('管理员 #' + detail.reviewer.id) }}
+                    <span v-if="detail.reviewer.userName" class="reviewer-account">@{{ detail.reviewer.userName }}</span>
+                  </div>
+                  <div class="reviewer-tags">
+                    <el-tag
+                      v-for="roleName in detail.reviewer.roleNames || []"
+                      :key="roleName"
+                      size="small"
+                      type="warning"
+                      effect="light"
+                    >{{ roleName }}</el-tag>
+                    <span v-if="detail.reviewer.deptName" class="reviewer-dept">{{ detail.reviewer.deptName }}</span>
+                    <span class="reviewer-id">ID {{ detail.reviewer.id }}</span>
+                  </div>
+                </div>
+              </div>
+              <span v-else data-testid="detail-reviewer-empty">
+                {{ detail.reviewedBy ? '管理员 #' + detail.reviewedBy + '（账号不存在）' : '—' }}
+              </span>
+            </el-descriptions-item>
           </el-descriptions>
         </section>
 
         <section class="detail-section" data-testid="detail-section-stats">
           <h4 class="section-title">数据统计</h4>
           <el-descriptions :column="detailColumns" border size="small">
-            <el-descriptions-item label="收藏数">
+            <el-descriptions-item label="内容收藏">
               <span class="stat-cell">
-                <span :data-testid="'detail-favorite-' + detail.username">{{ showCount(detail.favoriteCount) }}</span>
-                <el-tooltip :content="countHints.favorite" placement="top">
-                  <el-icon class="stat-hint" data-testid="hint-favorite"><question-filled /></el-icon>
+                <span :data-testid="'detail-content-favorite-' + detail.username">{{ showCount(detail.contentFavoriteCount) }}</span>
+                <el-tooltip :content="countHints.contentFavorite" placement="top">
+                  <el-icon class="stat-hint" data-testid="hint-content-favorite"><question-filled /></el-icon>
                 </el-tooltip>
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="播放列表数">
+            <el-descriptions-item label="看过内容">
               <span class="stat-cell">
-                <span :data-testid="'detail-playlist-' + detail.username">{{ showCount(detail.playlistCount) }}</span>
-                <el-tooltip :content="countHints.playlist" placement="top">
-                  <el-icon class="stat-hint" data-testid="hint-playlist"><question-filled /></el-icon>
+                <span :data-testid="'detail-content-seen-' + detail.username">{{ showCount(detail.contentSeenCount) }}</span>
+                <el-tooltip :content="countHints.contentSeen" placement="top">
+                  <el-icon class="stat-hint" data-testid="hint-content-seen"><question-filled /></el-icon>
                 </el-tooltip>
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="视频数">
+            <el-descriptions-item label="工具访问">
               <span class="stat-cell">
-                <span data-testid="detail-video">{{ showCount(detail.videoCount) }}</span>
-                <el-tooltip :content="countHints.video" placement="top">
-                  <el-icon class="stat-hint" data-testid="hint-video"><question-filled /></el-icon>
+                <span :data-testid="'detail-tool-visit-' + detail.username">{{ showCount(detail.toolVisitCount) }}</span>
+                <el-tooltip :content="countHints.toolVisit" placement="top">
+                  <el-icon class="stat-hint" data-testid="hint-tool-visit"><question-filled /></el-icon>
+                </el-tooltip>
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="工具收藏">
+              <span class="stat-cell">
+                <span :data-testid="'detail-tool-favorite-' + detail.username">{{ showCount(detail.toolFavoriteCount) }}</span>
+                <el-tooltip :content="countHints.toolFavorite" placement="top">
+                  <el-icon class="stat-hint" data-testid="hint-tool-favorite"><question-filled /></el-icon>
                 </el-tooltip>
               </span>
             </el-descriptions-item>
@@ -427,13 +481,41 @@
 
           <el-tab-pane label="资料" name="profile">
             <div data-testid="detail-profile-pane" class="detail-pane">
-              <p class="dlg-tip">正在编辑 <b>{{ detail.username }}</b>（用户名是登录名，不能在这里改）。</p>
               <el-form label-position="top" @submit.prevent>
+                <el-form-item label="头像">
+                  <div class="avatar-uploader-row">
+                    <el-upload
+                      class="avatar-uploader"
+                      :action="uploadAction"
+                      :headers="uploadHeaders"
+                      :show-file-list="false"
+                      :disabled="avatarUploading"
+                      accept="image/jpeg,image/png,image/webp"
+                      :before-upload="beforeAvatarUpload"
+                      :on-success="handleAvatarSuccess"
+                      :on-error="handleAvatarError"
+                      data-testid="edit-avatar-upload"
+                    >
+                      <div class="avatar-upload-trigger" data-testid="avatar-upload-trigger">
+                        <el-avatar :size="48" :src="editAvatarSrc" class="edit-avatar-preview">
+                          {{ (editForm.nickname || detail.username || '?').slice(0, 1).toUpperCase() }}
+                        </el-avatar>
+                        <span class="avatar-upload-action">{{ avatarUploading ? '上传中…' : '更换头像' }}</span>
+                      </div>
+                    </el-upload>
+                    <el-button
+                      v-if="editForm.avatar"
+                      text
+                      type="danger"
+                      size="small"
+                      data-testid="avatar-remove"
+                      @click="removeAvatar"
+                    >移除头像</el-button>
+                  </div>
+                  <div class="avatar-upload-hint">支持 JPG / PNG / WebP，大小不超过 2MB；保存资料后生效。</div>
+                </el-form-item>
                 <el-form-item label="昵称">
                   <el-input v-model="editForm.nickname" maxlength="64" placeholder="展示用昵称" data-testid="edit-nickname" />
-                </el-form-item>
-                <el-form-item label="头像 URL">
-                  <el-input v-model="editForm.avatar" placeholder="https://… （留空 = 清空头像）" data-testid="edit-avatar" />
                 </el-form-item>
                 <el-form-item label="管理员备注">
                   <el-input
@@ -460,19 +542,54 @@
                 正在重置 <b>{{ detail.username }}</b> 的密码。重置后旧密码立即失效，该账号所有已登录会话一并下线。
               </p>
               <el-form label-position="top" @submit.prevent>
-                <el-form-item label="新密码（留空 = 自动生成随机密码）">
-                  <el-input
-                    v-model="pwdInput"
-                    maxlength="64"
-                    show-password
-                    placeholder="8~64 位，须含字母和数字"
-                    data-testid="pwd-input"
-                    @keyup.enter="submitResetPwd"
-                  />
+                <el-form-item label="新密码">
+                  <div class="pwd-row">
+                    <el-input
+                      v-model="pwdInput"
+                      :type="pwdVisible ? 'text' : 'password'"
+                      maxlength="64"
+                      placeholder="8~64 位，须含字母和数字"
+                      data-testid="pwd-input"
+                      @keyup.enter="submitResetPwd"
+                    />
+                    <el-button
+                      class="pwd-eye-btn"
+                      :aria-label="pwdVisible ? '隐藏新密码' : '显示新密码'"
+                      data-testid="pwd-toggle"
+                      @click="pwdVisible = !pwdVisible"
+                    >
+                      <el-icon><component :is="pwdVisible ? Hide : View" /></el-icon>
+                      {{ pwdVisible ? '隐藏' : '显示' }}
+                    </el-button>
+                    <el-button class="pwd-generate-btn" data-testid="pwd-generate" @click="fillGeneratedPassword">
+                      随机生成密码
+                    </el-button>
+                  </div>
+                </el-form-item>
+                <el-form-item label="确认新密码">
+                  <div class="pwd-row">
+                    <el-input
+                      v-model="pwdConfirm"
+                      :type="pwdConfirmVisible ? 'text' : 'password'"
+                      maxlength="64"
+                      placeholder="再次输入新密码"
+                      data-testid="pwd-confirm"
+                      @keyup.enter="submitResetPwd"
+                    />
+                    <el-button
+                      class="pwd-eye-btn"
+                      :aria-label="pwdConfirmVisible ? '隐藏确认密码' : '显示确认密码'"
+                      data-testid="pwd-confirm-toggle"
+                      @click="pwdConfirmVisible = !pwdConfirmVisible"
+                    >
+                      <el-icon><component :is="pwdConfirmVisible ? Hide : View" /></el-icon>
+                      {{ pwdConfirmVisible ? '隐藏' : '显示' }}
+                    </el-button>
+                  </div>
                 </el-form-item>
               </el-form>
               <div class="pane-actions">
-                <el-button type="primary" :loading="pwdSaving" data-testid="pwd-confirm" @click="submitResetPwd">
+                <el-button type="primary" :loading="pwdSaving" data-testid="pwd-submit" @click="submitResetPwd">
                   {{ pwdResult ? '再次重置' : '确认重置' }}
                 </el-button>
               </div>
@@ -567,7 +684,8 @@
  */
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
+import { ArrowDown, Hide, QuestionFilled, View } from '@element-plus/icons-vue'
+import { getToken } from '@/utils/auth'
 import {
   listAppUsers,
   getAppUserStats,
@@ -619,8 +737,15 @@ const rejectSaving = ref(false)
 const editForm = reactive({ nickname: '', avatar: '', adminNote: '' })
 const editError = ref('')
 const editSaving = ref(false)
+const avatarUploading = ref(false)
+const uploadAction = (import.meta.env.VITE_APP_BASE_API || '') + '/common/upload'
+const uploadHeaders = { Authorization: 'Bearer ' + (getToken() || '') }
+const editAvatarSrc = computed(() => avatarSrc(editForm.avatar))
 
 const pwdInput = ref('')
+const pwdConfirm = ref('')
+const pwdVisible = ref(false)
+const pwdConfirmVisible = ref(false)
 const pwdResult = ref('')
 const pwdRevoked = ref(0)
 const pwdError = ref('')
@@ -636,6 +761,11 @@ const detailVisible = ref(false)
 const detail = ref(null)
 const detailTab = ref('overview')
 const detailIsOwner = computed(() => !!(detail.value && detail.value.role === 'owner'))
+/** 登录身份：后端已过滤 username，前端再兜一层，避免旧接口/缓存把用户名当身份重复展示 */
+const detailIdentities = computed(() => {
+  const list = detail.value && Array.isArray(detail.value.identities) ? detail.value.identities : []
+  return list.filter((it) => it && String(it.type || '').toLowerCase() !== 'username')
+})
 
 /* 2027-01-01 工具可见权限（按用户维度）：只操作 visibility=2 的工具白名单；作为详情弹窗第四个页签懒加载 */
 const toolGrantTools = ref([])
@@ -659,11 +789,52 @@ function onResize() {
 
 const emptyText = computed(() => (pageError.value ? pageError.value : '没有符合条件的账号'))
 
-/* 三个统计的说明挂在 ? 上：媒体站已独立为 QMedia，旧的收藏/播放列表/视频统计已下线，接口值为 null 时显示 — */
+/* 数据统计说明：2027-01-01 起用 QTools 当前真实可查的四项，旧 QMedia 三项已删除 */
 const countHints = {
-  favorite: '收藏数：媒体站已独立为 QMedia，该统计已下线',
-  playlist: '播放列表数：媒体站已独立为 QMedia，该统计已下线',
-  video: '视频数：媒体站已独立为 QMedia，该统计已下线'
+  contentFavorite: '内容收藏：内容社区里收藏的帖子数（tool_web_user_item kind=fav）',
+  contentSeen: '看过内容：内容社区里点开详情看过的帖子数（kind=seen；已浏览进度不混用）',
+  toolVisit: '工具访问：访问工具页的累计次数（tool_visit，按登录账号 u:<id> 归属）',
+  toolFavorite: '工具收藏：收藏的工具数（tool_favorite）'
+}
+
+/** 相对路径（/profile/upload/...）补上管理端 API 前缀；外链和 data/blob 原样显示 */
+function avatarSrc(value) {
+  if (!value) return undefined
+  const v = String(value)
+  if (/^(https?:)?\/\//i.test(v) || v.startsWith('data:') || v.startsWith('blob:')) return v
+  const base = import.meta.env.VITE_APP_BASE_API || ''
+  return base + (v.startsWith('/') ? v : '/' + v)
+}
+
+function identityTypeText(type) {
+  const map = { email: '邮箱', phone: '手机号', wechat: '微信', qq: 'QQ', github: 'GitHub' }
+  return map[String(type || '').toLowerCase()] || type || '未知'
+}
+
+/** 工具权限列 hover 明细：站长给总量拆分，普通用户给公开/登录可见 + 专属工具与到期时间 */
+function toolAccessTooltip(row) {
+  const access = row && row.toolAccess
+  if (!access) return ''
+  if (isOwnerRow(row)) {
+    return '站长默认全部工具可用：共 ' + (access.totalCount || 0) + ' 个（公开 ' + (access.publicCount || 0) +
+      ' / 登录可见 ' + (access.loginCount || 0) + ' / 指定用户 ' + (access.grantCount || 0) + '）'
+  }
+  const parts = [
+    '公开 ' + (access.publicCount || 0) + ' 个',
+    '登录可见 ' + (access.loginCount || 0) + ' 个'
+  ]
+  const specific = Array.isArray(access.specific) ? access.specific : []
+  if (!specific.length) {
+    parts.push('无专属工具授权')
+  } else {
+    parts.push('专属工具：' + specific.map((g) => {
+      if (!g.expired) {
+        return g.toolName + (g.expireAt ? '（到期 ' + g.expireAt + '）' : '（永久有效）')
+      }
+      return g.toolName + '（已过期' + (g.expireAt ? ' ' + g.expireAt : '') + '）'
+    }).join('、'))
+  }
+  return parts.join('；')
 }
 
 /** 徽标：封禁优先于审核态（后端 badgeText 已算好，这里兜底） */
@@ -975,6 +1146,42 @@ function syncEditForm(row) {
   editForm.adminNote = (row && row.adminNote) || ''
 }
 
+function beforeAvatarUpload(file) {
+  const name = (file && file.name) || ''
+  const typeOk = ['image/jpeg', 'image/png', 'image/webp'].includes(file && file.type) ||
+    /\.(jpe?g|png|webp)$/i.test(name)
+  if (!typeOk) {
+    ElMessage.error('只能上传 JPG / PNG / WebP 图片')
+    return false
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.error('头像图片不能超过 2MB')
+    return false
+  }
+  avatarUploading.value = true
+  return true
+}
+
+function handleAvatarSuccess(res) {
+  avatarUploading.value = false
+  if (res && res.code === 200 && res.fileName) {
+    editForm.avatar = res.fileName
+    editError.value = ''
+    ElMessage.success('头像已上传，点击「保存资料」后生效')
+    return
+  }
+  ElMessage.error((res && res.msg) || '头像上传失败')
+}
+
+function handleAvatarError() {
+  avatarUploading.value = false
+  ElMessage.error('头像上传失败，请检查网络或登录状态')
+}
+
+function removeAvatar() {
+  editForm.avatar = ''
+}
+
 async function refreshDetailById(id) {
   try {
     const data = unwrap(await getAppUser(id))
@@ -1017,16 +1224,54 @@ async function submitEdit() {
 }
 
 /* ---------------------------------------------------------------- 重置密码（详情弹窗「安全」页签） */
+const PWD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+
+function randomPasswordChar() {
+  const buf = new Uint32Array(1)
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(buf)
+    return PWD_CHARS.charAt(buf[0] % PWD_CHARS.length)
+  }
+  return PWD_CHARS.charAt(Math.floor(Math.random() * PWD_CHARS.length))
+}
+
+/** 新需求：随机生成按钮只负责填两个框并切明文，不直接提交；管理员确认后再点「确认重置」 */
+function fillGeneratedPassword() {
+  let generated = ''
+  do {
+    generated = ''
+    for (let i = 0; i < 12; i += 1) generated += randomPasswordChar()
+  } while (!/[A-Za-z]/.test(generated) || !/[0-9]/.test(generated))
+  pwdInput.value = generated
+  pwdConfirm.value = generated
+  pwdVisible.value = true
+  pwdConfirmVisible.value = true
+  pwdError.value = ''
+}
+
 async function submitResetPwd() {
   const target = detail.value
   if (!target || target.id == null) return
   const typed = (pwdInput.value || '').trim()
-  if (typed && (typed.length < 8 || typed.length > 64)) {
+  const confirmed = (pwdConfirm.value || '').trim()
+  if (!typed) {
+    pwdError.value = '请输入新密码'
+    return
+  }
+  if (typed.length < 8 || typed.length > 64) {
     pwdError.value = '密码长度必须是 8~64 位'
     return
   }
-  if (typed && (!/[A-Za-z]/.test(typed) || !/[0-9]/.test(typed))) {
+  if (!/[A-Za-z]/.test(typed) || !/[0-9]/.test(typed)) {
     pwdError.value = '密码必须同时包含字母和数字'
+    return
+  }
+  if (!confirmed) {
+    pwdError.value = '请再次输入新密码'
+    return
+  }
+  if (typed !== confirmed) {
+    pwdError.value = '两次输入的密码不一致'
     return
   }
   try {
@@ -1046,6 +1291,9 @@ async function submitResetPwd() {
       pwdRevoked.value = Number((data && data.sessionsRevoked) || 0)
       pwdResult.value = (data && data.password) || typed
       pwdInput.value = ''
+      pwdConfirm.value = ''
+      pwdVisible.value = false
+      pwdConfirmVisible.value = false
     }
     ElMessage.success('密码已重置：' + target.username)
     await loadStats()
@@ -1222,7 +1470,11 @@ async function openDetail(row) {
   detailTab.value = 'overview'
   syncEditForm(row)
   editError.value = ''
+  avatarUploading.value = false
   pwdInput.value = ''
+  pwdConfirm.value = ''
+  pwdVisible.value = false
+  pwdConfirmVisible.value = false
   pwdResult.value = ''
   pwdRevoked.value = 0
   pwdError.value = ''
@@ -1258,7 +1510,11 @@ function onDetailClosed() {
   detail.value = null
   detailTab.value = 'overview'
   editError.value = ''
+  avatarUploading.value = false
   pwdInput.value = ''
+  pwdConfirm.value = ''
+  pwdVisible.value = false
+  pwdConfirmVisible.value = false
   pwdResult.value = ''
   pwdRevoked.value = 0
   pwdError.value = ''
@@ -1438,7 +1694,12 @@ onBeforeUnmount(() => {
     margin-top: 12px;
     justify-content: flex-end;
   }
-  .dlg-tip {
+}
+
+/* 2027-01-01 修复：下列弹窗样式必须放在 .app-user-page 外面。
+   详情/拒绝/封禁弹窗带 append-to-body 会被 teleport 到 body，不再是 .app-user-page 后代；
+   之前 scoped SCSS 全嵌在 .app-user-page 里，选择器匹配不到，头部身份条竖排、按钮左对齐全失效。 */
+.dlg-tip {
     margin: 0 0 10px;
     color: var(--el-text-color-regular);
   }
@@ -1495,100 +1756,6 @@ onBeforeUnmount(() => {
     color: var(--el-text-color-secondary);
   }
 
-  /* 详情弹窗：头部身份条 + 四页签内容 + 统计项的 ? 说明 */
-  .detail-panel {
-    min-width: 0;
-  }
-  .detail-hero {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding-bottom: 12px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--el-border-color-lighter);
-  }
-  .detail-avatar {
-    flex: 0 0 auto;
-    background: var(--el-fill-color);
-    color: var(--el-text-color-primary);
-    font-weight: 600;
-  }
-  .detail-hero-main {
-    min-width: 0;
-  }
-  .detail-hero-name {
-    font-size: 15px;
-    font-weight: 600;
-    line-height: 1.3;
-    color: var(--el-text-color-primary);
-  }
-  .detail-hero-account {
-    margin-left: 6px;
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--el-text-color-secondary);
-  }
-  .detail-hero-tags {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 4px;
-  }
-  .detail-tabs {
-    :deep(.el-tabs__header) {
-      margin-bottom: 12px;
-    }
-    :deep(.el-tabs__nav-wrap::after) {
-      background-color: var(--el-border-color-lighter);
-    }
-  }
-  .detail-pane {
-    min-height: 180px;
-  }
-  .pane-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 14px;
-  }
-  .grant-owner-tip {
-    padding: 18px 12px;
-    border: 1px dashed var(--el-border-color);
-    border-radius: 6px;
-    font-size: 13px;
-    color: var(--el-text-color-secondary);
-    text-align: center;
-  }
-  .grant-pane-body {
-    min-height: 160px;
-  }
-  .detail-section + .detail-section {
-    margin-top: 16px;
-  }
-  .section-title {
-    margin: 0 0 8px;
-    padding-left: 8px;
-    border-left: 3px solid var(--el-color-primary);
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--el-text-color-primary);
-  }
-  .stat-cell {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .stat-hint {
-    font-size: 14px;
-    color: var(--el-text-color-secondary);
-    cursor: help;
-    &:hover {
-      color: var(--el-color-primary);
-    }
-  }
-
   /* 窄屏（375）：筛选纵向排、卡片两列、表格横向滚动（不挤掉操作列） */
   @media (max-width: 768px) {
     .filter-bar {
@@ -1618,6 +1785,250 @@ onBeforeUnmount(() => {
       flex-wrap: wrap;
     }
   }
+
+/* 2027-01-01 列表「用户」列：头像 + 昵称主行 + @用户名次行（合并原用户名/昵称两列） */
+.user-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.user-avatar {
+  flex: 0 0 auto;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.user-nickname {
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-account {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 工具权限列：公开/专属标签自动换行，过长时 tooltip 给出完整明细 */
+.tool-access-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.tool-access-cell .el-tag.is-expired {
+  color: var(--el-text-color-placeholder);
+}
+
+/* 详情头部：身份条横排（修复 teleport 后样式丢失） */
+.detail-panel {
+  min-width: 0;
+}
+.detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.detail-avatar {
+  flex: 0 0 auto;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+}
+.detail-hero-main {
+  min-width: 0;
+}
+.detail-hero-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--el-text-color-primary);
+}
+.detail-hero-account {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+.detail-hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.detail-tabs {
+  :deep(.el-tabs__header) {
+    margin-bottom: 12px;
+  }
+  :deep(.el-tabs__nav-wrap::after) {
+    background-color: var(--el-border-color-lighter);
+  }
+}
+.detail-pane {
+  min-height: 180px;
+}
+.pane-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.grant-owner-tip {
+  padding: 18px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+.grant-pane-body {
+  min-height: 160px;
+}
+.detail-section + .detail-section {
+  margin-top: 16px;
+}
+.section-title {
+  margin: 0 0 8px;
+  padding-left: 8px;
+  border-left: 3px solid var(--el-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--el-text-color-primary);
+}
+.stat-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stat-hint {
+  font-size: 14px;
+  color: var(--el-text-color-secondary);
+  cursor: help;
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
+/* 审核人：头像 + 名称/@用户名 + 角色/部门/ID */
+.reviewer-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.reviewer-avatar {
+  flex: 0 0 auto;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.reviewer-meta {
+  min-width: 0;
+}
+.reviewer-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--el-text-color-primary);
+}
+.reviewer-account {
+  margin-left: 5px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+.reviewer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+.reviewer-dept,
+.reviewer-id {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+/* 资料页签：头像上传控件 */
+.avatar-uploader-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.avatar-uploader :deep(.el-upload) {
+  display: block;
+}
+.avatar-upload-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+  &:hover {
+    border-color: var(--el-color-primary);
+    background: var(--el-fill-color-lighter);
+  }
+}
+.edit-avatar-preview {
+  flex: 0 0 auto;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+}
+.avatar-upload-action {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.avatar-upload-hint {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+
+/* 安全页签：双密码输入框 + 显示/隐藏 + 独立随机生成按钮 */
+.pwd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.pwd-row .el-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.pwd-eye-btn,
+.pwd-generate-btn {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+.pwd-eye-btn .el-icon {
+  margin-right: 4px;
 }
 
 /* 2027-01-01 工具可见权限弹窗：工具勾选列表 + 到期时间行 */
